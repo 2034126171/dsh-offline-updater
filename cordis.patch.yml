@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-offline-updater
+      name: dsh-offline-updater
+      config: {}

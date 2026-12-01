@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Offline plugin updater",
+    "description": "Check npm and GitHub for newer versions of plugins installed offline, then back up and replace them.",
+    "detail": "docs/DETAIL.md"
+  }
+}

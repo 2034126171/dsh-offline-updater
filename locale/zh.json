@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "离线插件更新",
+    "description": "检查从 npm 或 GitHub 离线安装的插件是否有新版本，备份后替换。",
+    "detail": "docs/DETAIL.md"
+  }
+}
