@@ -2,13 +2,15 @@
 
 给 DeepSeek Harness 用的离线插件更新器。它扫描当前 profile 与本插件所在 `node_modules` 里的 DSH 插件，检查 npm / GitHub 上是否有新版本，并把新版本下载、解包、备份后替换到原目录。
 
-> 这是本工作区内的本地插件包，尚未发布到 npm。
+仓库：<https://github.com/2034126171/dsh-offline-updater>　当前版本 **1.0.0**（见 [CHANGELOG.md](./CHANGELOG.md)）。
+
+> 这是本地 / Git 安装用的插件包，`private` 为 `true`，不会发布到 npm。
 
 ## 能力
 
 - **插件页新增“离线更新”标签**：列出离线安装的插件、当前版本、安装路径和更新源；支持逐个或全部检查、更新、回滚、手动指定更新源。
 - **侧边栏入口开关**：页面工具栏里有“在侧边栏显示入口”勾选框。开启后左侧边栏多一个图标，点一下直接进入本页面，不必先打开插件页再切标签；偏好会写入数据目录的 `settings.json`，重启后仍生效。
-- **就地确认**：点某个插件的“更新”或“回滚”时，确认条直接出现在该插件卡片内，不需要滚回页面顶部；页面顶部的确认只用于“全部更新”。
+- **就地确认**：点某个插件的“更新”或“回滚”时，确认条直接出现在该插件卡片内，不需要滚回页面顶部；页面顶部的确认只用于“全部更新”。确认条在点击确认的瞬间就收起，不会和进度条并存。
 - **实时进度**：更新过程中按钮内显示百分比进度填充，卡片内显示当前步骤（准备 / 下载 / 解压 / 校验 / 替换 / 完成）、正在处理的插件和步骤百分比，并随 Host 轮询刷新。
 - **完成后自动刷新并重新加载**：更新或回滚结束后自动重新拉取插件列表；Host 通过 Plugin Manager 关→开该 bundle，让新代码立刻生效，卡片内会说明“已重新加载”或“需要重启 DSH”。
 - **多份备份管理**：每个插件最多保留 3 份备份，卡片里可展开查看每份备份的版本、时间和来源，逐份“回滚到此版本”或“删除”，也能一次“删除全部备份”。备份时间按本地时间显示。
@@ -74,7 +76,13 @@ GitHub API 未认证时限速 60 次/小时。可在插件配置里设置 `githu
 
 ## 安装
 
-在 DSH 里用 Plugin Manager 安装本目录（`install_bundle`，目标为这个文件夹的绝对路径）。安装后刷新插件页即可看到“离线更新”标签；只有替换过 Host 代码后，才需要重启 DSH 加载新代码。
+从 GitHub 装：
+
+```
+dsh plugin --profile <profile> add github:2034126171/dsh-offline-updater
+```
+
+或在 DSH 里用 Plugin Manager 安装本目录（`install_bundle`，目标为这个文件夹的绝对路径）。装好后刷新插件页即可看到“离线更新”标签；更新本插件自身的 Host 代码后需要重启 DSH。
 
 ## 不处理的情况
 
@@ -90,10 +98,11 @@ dsh-offline-updater/
   package.json
   cordis.patch.yml
   icon.svg
+  CHANGELOG.md
   locale/{en,zh}.json
   docs/DETAIL.md
   lib/index.js        Host 入口、HTTP 路由、plugin_updates 工具
-  lib/updater.js      扫描、检查、下载替换、回滚
+  lib/updater.js      扫描、检查、下载替换、回滚、备份管理与重载
   lib/sources.js      更新源解析与 npm/GitHub 查询
   lib/tar.js          安全 tar/tar.gz 解包
   lib/fsutil.js       JSON 状态读写
