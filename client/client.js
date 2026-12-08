@@ -3,9 +3,24 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const React = require('react');
     const h = React.createElement;
-    const { useCallback, useEffect, useState } = React;
+    const { useCallback, useEffect, useRef, useState } = React;
 
+    const ID = 'dsh-offline-updater';
     const API = '/offline-updater';
+    const STEP_TOTAL = 6;
+
+    // Settings changes made inside the page reach `apply` through this listener set, so the
+    // sidebar entry can appear or disappear without a page reload.
+    const prefListeners = new Set();
+    function emitSidebarPreference(enabled) {
+      for (const listener of prefListeners) {
+        try {
+          listener(enabled === true);
+        } catch {
+          /* a stale listener must not break the page */
+        }
+      }
+    }
 
     const S = {
       page: {
@@ -16,6 +31,7 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-primary)',
         fontSize: 13,
       },
+      standalone: { minHeight: '100%', overflowY: 'auto' },
       header: { display: 'flex', flexDirection: 'column', gap: 4 },
       title: { margin: 0, fontSize: 18, fontWeight: 600 },
       subtitle: { margin: 0, color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, lineHeight: 1.6 },
@@ -29,6 +45,8 @@ window.__ModuleLoader__.load({
         background: 'var(--dsw-alias-bg-layer-1)',
         color: 'var(--dsw-alias-label-primary)',
         cursor: 'pointer',
+        position: 'relative',
+        overflow: 'hidden',
       },
       primary: {
         background: 'var(--dsw-alias-button-primary-fill)',
@@ -48,6 +66,7 @@ window.__ModuleLoader__.load({
         borderRadius: 12,
         background: 'var(--dsw-alias-bg-layer-1)',
       },
+      activeCard: { borderColor: 'var(--dsw-alias-brand-primary)' },
       row: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
       name: { fontSize: 14, fontWeight: 600 },
       version: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12 },
@@ -90,6 +109,62 @@ window.__ModuleLoader__.load({
         lineHeight: 1.6,
         whiteSpace: 'pre-line',
       },
+      inlineConfirm: {
+        display: 'flex',
+        gap: 8,
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        padding: '8px 10px',
+        borderRadius: 10,
+        border: '1px solid var(--dsw-alias-brand-primary)',
+        background: 'var(--dsw-alias-bg-layer-2)',
+        fontSize: 12,
+        lineHeight: 1.6,
+      },
+      bar: {
+        position: 'relative',
+        height: 6,
+        borderRadius: 999,
+        background: 'var(--dsw-alias-bg-layer-2)',
+        overflow: 'hidden',
+      },
+      barFill: {
+        position: 'absolute',
+        inset: 0,
+        width: '0%',
+        borderRadius: 999,
+        background: 'var(--dsw-alias-brand-primary)',
+        transition: 'width 240ms ease',
+      },
+      buttonFill: {
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        bottom: 0,
+        background: 'var(--dsw-alias-button-primary-fill)',
+        opacity: 0.28,
+        pointerEvents: 'none',
+        transition: 'width 240ms ease',
+      },
+      label: {
+        position: 'relative',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        cursor: 'pointer',
+        color: 'var(--dsw-alias-label-secondary)',
+        fontSize: 12,
+      },
+      backupRow: {
+        padding: '6px 8px',
+        borderRadius: 8,
+        background: 'var(--dsw-alias-bg-layer-2)',
+      },
+      backupTitle: {
+        fontSize: 12,
+        color: 'var(--dsw-alias-label-primary)',
+        fontWeight: 500,
+      },
     };
 
     function toneFor(status) {
@@ -106,11 +181,63 @@ window.__ModuleLoader__.load({
     function StatusBadge({ check }) {
       if (!check) return null;
       if (check.loading) return h(Badge, null, '检查中…');
+      if (check.sourceOnly) return h(Badge, { style: toneFor('error') }, '只有源码');
       const labels = { update: '有新版本', current: '已最新', unknown: '未知', error: '检查失败' };
       return h(Badge, { style: toneFor(check.status) }, labels[check.status] || check.status);
     }
 
-    function Tab() {
+    function ProgressBar({ value, style }) {
+      const percent = Math.max(0, Math.min(100, Number(value) || 0));
+      return h(
+        'div',
+        { style: { ...S.bar, ...(style || {}) } },
+        h('div', { style: { ...S.barFill, width: `${percent}%` } }),
+      );
+    }
+
+    /** Percent of the current plugin's own update, from the Host's step counter. */
+    function progressOf(name, progress) {
+      if (!progress || progress.active !== true || progress.name !== name) return null;
+      const total = Number(progress.total) || STEP_TOTAL;
+      const index = Number(progress.stepIndex) || 0;
+      return {
+        percent: Math.round(((index + 0.5) / total) * 100),
+        step: progress.step || '',
+        message: progress.message || '',
+      };
+    }
+
+    /** Local wall-clock text for a stored ISO timestamp, so it matches what the user just saw. */
+    function formatTime(value) {
+      if (!value) return '';
+      const time = Date.parse(value);
+      if (!Number.isFinite(time)) return String(value);
+      const date = new Date(time);
+      const pad = (number) => String(number).padStart(2, '0');
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    }
+
+    function SidebarIcon({ size }) {
+      const edge = size || 18;
+      return h(
+        'svg',
+        {
+          width: edge,
+          height: edge,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.8,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true',
+        },
+        h('path', { d: 'M20 11a8 8 0 1 0-2.7 6' }),
+        h('path', { d: 'M20 4v7h-7' }),
+      );
+    }
+
+    function Tab({ standalone }) {
       const [state, setState] = useState(null);
       const [error, setError] = useState('');
       const [checks, setChecks] = useState({});
@@ -119,6 +246,18 @@ window.__ModuleLoader__.load({
       const [editing, setEditing] = useState(null);
       const [draft, setDraft] = useState('');
       const [pending, setPending] = useState(null);
+      const [progress, setProgress] = useState(null);
+      const [sidebarOn, setSidebarOn] = useState(true);
+      const [outcomes, setOutcomes] = useState({});
+      const [expanded, setExpanded] = useState({});
+      const mounted = useRef(true);
+
+      useEffect(() => {
+        mounted.current = true;
+        return () => {
+          mounted.current = false;
+        };
+      }, []);
 
       const request = useCallback(async (path, init) => {
         const response = await fetch(`${API}${path}`, {
@@ -134,19 +273,50 @@ window.__ModuleLoader__.load({
         return data;
       }, []);
 
+      const applyState = useCallback((data) => {
+        setState(data);
+        if (data && data.settings && typeof data.settings.sidebarEntry === 'boolean') {
+          setSidebarOn(data.settings.sidebarEntry);
+        }
+        if (data && data.progress) setProgress(data.progress);
+        if (data && data.busy === false && data.progress && data.progress.active === false) setWorking(false);
+      }, []);
+
       const refresh = useCallback(async () => {
         try {
           const data = await request('/state');
-          setState(data);
+          applyState(data);
           setError('');
+          return data;
         } catch (failure) {
           setError(failure.message);
+          return null;
         }
-      }, [request]);
+      }, [request, applyState]);
 
       useEffect(() => {
         refresh();
       }, [refresh]);
+
+      // Poll the Host while an update or rollback runs, so the card shows the current step.
+      useEffect(() => {
+        if (!working) return undefined;
+        let stopped = false;
+        const tick = async () => {
+          try {
+            const data = await request('/progress');
+            if (!stopped && mounted.current) setProgress(data.progress || null);
+          } catch {
+            /* progress is advisory; the operation itself reports its own failure */
+          }
+        };
+        tick();
+        const timer = setInterval(tick, 700);
+        return () => {
+          stopped = true;
+          clearInterval(timer);
+        };
+      }, [working, request]);
 
       const mergeChecks = useCallback((results) => {
         setChecks((previous) => {
@@ -158,6 +328,11 @@ window.__ModuleLoader__.load({
 
       const checkOne = async (name) => {
         setChecks((previous) => ({ ...previous, [name]: { ...(previous[name] || {}), name, loading: true } }));
+        setOutcomes((previous) => {
+          const next = { ...previous };
+          delete next[name];
+          return next;
+        });
         try {
           const data = await request('/check', { method: 'POST', body: JSON.stringify({ names: [name] }) });
           mergeChecks(data.results);
@@ -187,14 +362,35 @@ window.__ModuleLoader__.load({
       };
 
       const runUpdate = async (payload) => {
+        // Collapse the confirm bar first: once the update starts, the progress row is
+        // the only thing the card should show.
+        setPending(null);
         setWorking(true);
         setError('');
         setFlash('');
+        setProgress(null);
         try {
           const data = await request('/update', { method: 'POST', body: JSON.stringify(payload) });
           const lines = (data.results || []).map((item) => `${item.ok ? '✓' : '✗'} ${item.name}: ${item.message}`);
-          setFlash(lines.join('\n'));
-          await refresh();
+          setOutcomes((previous) => {
+            const next = { ...previous };
+            for (const item of data.results || []) {
+              next[item.name] = {
+                ok: item.ok === true,
+                skipped: item.skipped === true,
+                message: item.message,
+                at: Date.now(),
+              };
+            }
+            return next;
+          });
+          setFlash(
+            [
+              ...lines,
+              '',
+              '列表已自动刷新。已重新加载的插件可直接使用；其余插件需要重启 DSH 后生效。',
+            ].join('\n'),
+          );
           setChecks((previous) => {
             const next = { ...previous };
             for (const item of data.results || []) {
@@ -202,35 +398,116 @@ window.__ModuleLoader__.load({
             }
             return next;
           });
+          await refresh();
         } catch (failure) {
           setError(failure.message);
         } finally {
           setWorking(false);
           setPending(null);
+          try {
+            const data = await request('/progress');
+            setProgress(data.progress || null);
+          } catch {
+            /* ignore */
+          }
         }
       };
 
-      const runRollback = async (name) => {
+      const runRollback = async (name, backup) => {
+        setPending(null);
         setWorking(true);
         setError('');
         setFlash('');
+        setProgress(null);
         try {
           const data = await request('/rollback', {
             method: 'POST',
-            body: JSON.stringify({ name, confirm: true }),
+            body: JSON.stringify({
+              name,
+              confirm: true,
+              ...(backup?.path ? { backupPath: backup.path } : {}),
+              ...(backup?.at ? { at: backup.at } : {}),
+            }),
           });
-          setFlash(`${data.name} 已回滚到 ${data.restoredTo}，重启 DSH 后生效。`);
-          await refresh();
+          const suffix = data.reload?.reloaded
+            ? '插件已重新加载。'
+            : `需要重启 DSH 后生效${data.reload?.reason ? `（${data.reload.reason}）` : ''}。`;
+          setOutcomes((previous) => ({
+            ...previous,
+            [data.name]: {
+              ok: true,
+              message: `已回滚到 ${data.restoredTo}；${suffix}`,
+              at: Date.now(),
+            },
+          }));
+          setFlash(`${data.name} 已回滚到 ${data.restoredTo}；${suffix}`);
           setChecks((previous) => {
             const next = { ...previous };
             delete next[data.name];
             return next;
           });
+          await refresh();
         } catch (failure) {
           setError(failure.message);
         } finally {
           setWorking(false);
           setPending(null);
+          try {
+            const data = await request('/progress');
+            setProgress(data.progress || null);
+          } catch {
+            /* ignore */
+          }
+        }
+      };
+
+      const deleteBackup = async (name, backup, all) => {
+        setPending(null);
+        setWorking(true);
+        setError('');
+        setFlash('');
+        try {
+          const data = await request('/backup', {
+            method: 'POST',
+            body: JSON.stringify({
+              name,
+              all: all === true,
+              ...(backup?.path ? { backupPath: backup.path } : {}),
+              ...(backup?.at ? { at: backup.at } : {}),
+            }),
+          });
+          setFlash(
+            all
+              ? `${name} 的 ${data.deleted.length} 份备份已全部删除。`
+              : `已删除 ${name} 的一份备份（${data.deleted[0]?.from ?? '未知版本'}）。`,
+          );
+          setPending(null);
+          await refresh();
+        } catch (failure) {
+          setError(failure.message);
+        } finally {
+          setWorking(false);
+        }
+      };
+
+      const reloadPlugin = async (name) => {
+        setWorking(true);
+        setError('');
+        setFlash('');
+        try {
+          const data = await request('/reload', { method: 'POST', body: JSON.stringify({ name }) });
+          setOutcomes((previous) => ({
+            ...previous,
+            [name]: {
+              ok: data.reloaded === true,
+              message: data.reloaded ? '已重新加载插件。' : `未能重新加载：${data.reason}`,
+              at: Date.now(),
+            },
+          }));
+        } catch (failure) {
+          setError(failure.message);
+        } finally {
+          setWorking(false);
         }
       };
 
@@ -257,11 +534,37 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const toggleSidebar = async () => {
+        const next = !sidebarOn;
+        setSidebarOn(next);
+        emitSidebarPreference(next);
+        setError('');
+        try {
+          await request('/settings', { method: 'POST', body: JSON.stringify({ sidebarEntry: next }) });
+          setFlash(next ? '已在侧边栏显示「离线更新」入口。' : '已隐藏侧边栏入口。');
+        } catch (failure) {
+          // The switch still works for this page load; only persistence needs the Host half.
+          setFlash(
+            `${next ? '已在侧边栏显示「离线更新」入口。' : '已隐藏侧边栏入口。'}（当前页面生效；未能写入设置：${failure.message}）`,
+          );
+        }
+      };
+
       const plugins = state?.plugins || [];
+      const overall = progress && progress.active
+        ? {
+            percent: Math.round(
+              (((Number(progress.stepIndex) || 0) + (Number(progress.totalNames) ? Number(progress.done) / Number(progress.totalNames) : 0.4)) /
+                (Number(progress.total) || STEP_TOTAL)) *
+                100,
+            ),
+            message: progress.message || '',
+          }
+        : null;
 
       return h(
         'div',
-        { style: S.page },
+        { style: standalone ? { ...S.page, ...S.standalone } : S.page },
         h(
           'div',
           { style: S.header },
@@ -269,7 +572,7 @@ window.__ModuleLoader__.load({
           h(
             'p',
             { style: S.subtitle },
-            '检查从 npm 或 GitHub 离线安装的插件；更新会先备份当前目录，再替换。Host 代码需要重启 DSH 后生效。',
+            '检查从 npm 或 GitHub 离线安装的插件；更新会先备份当前目录，再替换，并在 DSH 支持时自动重新加载插件。更新完成后列表会自动刷新。',
           ),
         ),
         h(
@@ -287,40 +590,46 @@ window.__ModuleLoader__.load({
             },
             working ? '处理中…' : '全部更新',
           ),
+          h(
+            'label',
+            { style: S.label, title: '开启后，侧边栏会多一个「离线更新」图标，点开即可直接进入本页面。' },
+            h('input', {
+              type: 'checkbox',
+              checked: sidebarOn,
+              disabled: working,
+              onChange: toggleSidebar,
+            }),
+            '在侧边栏显示入口',
+          ),
           state?.dataDir ? h('span', { style: S.mono }, `数据目录：${state.dataDir}`) : null,
         ),
         error ? h('div', { style: { ...S.banner, ...S.error } }, error) : null,
         flash ? h('div', { style: { ...S.banner, ...S.success } }, flash) : null,
-        pending
+        overall
+          ? h(
+              'div',
+              { style: { ...S.banner, display: 'flex', flexDirection: 'column', gap: 6 } },
+              h('span', null, `正在处理：${overall.message}`),
+              h(ProgressBar, { value: overall.percent }),
+            )
+          : null,
+        pending && pending.kind === 'all'
           ? h(
               'div',
               { style: S.banner },
               h(
                 'div',
                 { style: S.row },
-                h(
-                  'span',
-                  null,
-                  pending.kind === 'all'
-                    ? `确认更新全部 ${plugins.length} 个插件？将逐个下载并替换目录。`
-                    : pending.kind === 'rollback'
-                      ? `确认回滚 ${pending.name}？当前目录会被替换为最近一次备份。`
-                      : `确认更新 ${pending.name}？当前目录会先备份。${pending.force ? '该源无法比较版本，将强制替换为上游最新内容。' : ''}`,
-                ),
+                h('span', null, `确认更新全部 ${plugins.length} 个插件？将逐个下载并替换目录，每个插件替换前都会备份。`),
                 h(
                   'button',
                   {
                     type: 'button',
                     style: { ...S.button, ...S.danger },
                     disabled: working,
-                    onClick: () =>
-                      pending.kind === 'rollback'
-                        ? runRollback(pending.name)
-                        : pending.kind === 'all'
-                          ? runUpdate({ all: true, confirm: true })
-                          : runUpdate({ names: [pending.name], confirm: true, force: Boolean(pending.force) }),
+                    onClick: () => runUpdate({ all: true, confirm: true }),
                   },
-                  pending.kind === 'rollback' ? '确认回滚' : '确认更新',
+                  '确认更新',
                 ),
                 h('button', { type: 'button', style: S.button, onClick: () => setPending(null) }, '取消'),
               ),
@@ -332,9 +641,12 @@ window.__ModuleLoader__.load({
           : null,
         plugins.map((plugin) => {
           const check = checks[plugin.name];
+          const local = pending && pending.name === plugin.name ? pending : null;
+          const live = progressOf(plugin.name, progress);
+          const busyHere = Boolean(live);
           return h(
             'div',
-            { key: plugin.name, style: S.card },
+            { key: plugin.name, style: busyHere ? { ...S.card, ...S.activeCard } : S.card },
             h(
               'div',
               { style: S.row },
@@ -350,13 +662,141 @@ window.__ModuleLoader__.load({
             check && !check.loading
               ? h(
                   'div',
-                  { style: check.status === 'error' ? S.error : S.note },
+                  { style: check.status === 'error' || check.sourceOnly ? S.error : S.note },
                   `${check.latest?.version ? `最新：${check.latest.version}　` : ''}${check.note || ''}`,
                 )
               : null,
+            check?.sourceOnly === true
+              ? h('div', { style: S.note }, '上游仓库只有源码（没有 lib/ 构建产物），已禁用更新以免插件无法加载。可以改用 npm 源，或换成带构建产物的 tarball。')
+              : null,
             plugin.sourceError ? h('div', { style: S.error }, `更新源无效：${plugin.sourceError}`) : null,
-            plugin.backup
-              ? h('div', { style: S.note }, `可回滚：${plugin.backup.updatedTo}（${plugin.backup.at}）`)
+            (plugin.backups || []).length
+              ? h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                  h(
+                    'div',
+                    { style: S.row },
+                    h(
+                      'span',
+                      { style: S.note },
+                      `保留 ${plugin.backups.length} 份备份（最多 3 份）；最近一份可回滚到 ${plugin.backups[0].from}，更新于 ${formatTime(plugin.backups[0].at)}`,
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        style: S.button,
+                        disabled: working,
+                        onClick: () =>
+                          setExpanded((previous) => ({ ...previous, [plugin.name]: !previous[plugin.name] })),
+                      },
+                      expanded[plugin.name] ? '收起备份' : '管理备份',
+                    ),
+                  ),
+                  expanded[plugin.name]
+                    ? h(
+                        'div',
+                        { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+                        ...plugin.backups.map((backup, index) =>
+                          h(
+                            'div',
+                            { key: backup.path, style: { ...S.row, ...S.backupRow } },
+                            h('span', { style: S.backupTitle }, `${backup.from} → ${backup.to}`),
+                            h('span', { style: S.mono }, formatTime(backup.at)),
+                            index === 0 ? h(Badge, null, '最近') : null,
+                            h('span', { style: { flex: 1 } }),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                style: { ...S.button, ...S.danger },
+                                disabled: working,
+                                onClick: () => setPending({ kind: 'rollback', name: plugin.name, backup }),
+                              },
+                              '回滚到此版本',
+                            ),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                style: S.button,
+                                disabled: working,
+                                onClick: () => setPending({ kind: 'deleteBackup', name: plugin.name, backup }),
+                              },
+                              '删除',
+                            ),
+                          ),
+                        ),
+                        h(
+                          'div',
+                          { style: S.row },
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              style: { ...S.button, ...S.danger },
+                              disabled: working,
+                              onClick: () => setPending({ kind: 'deleteAll', name: plugin.name }),
+                            },
+                            '删除全部备份',
+                          ),
+                        ),
+                      )
+                    : null,
+                )
+              : null,
+            live
+              ? h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+                  h('div', { style: S.note }, `${live.message || live.step} · ${live.percent}%`),
+                  h(ProgressBar, { value: live.percent }),
+                )
+              : null,
+            !live && outcomes[plugin.name]
+              ? h(
+                  'div',
+                  { style: { ...S.banner, ...(outcomes[plugin.name].ok ? S.success : S.error) } },
+                  outcomes[plugin.name].message,
+                )
+              : null,
+            local
+              ? h(
+                  'div',
+                  { style: S.inlineConfirm },
+                  h(
+                    'span',
+                    { style: { flex: 1, minWidth: 220 } },
+                    local.kind === 'rollback'
+                      ? `确认回滚 ${plugin.name} 到 ${local.backup?.from ?? '最近一次备份'}${local.backup?.at ? `（备份于 ${formatTime(local.backup.at)}）` : ''}？当前目录会被替换。`
+                      : local.kind === 'deleteBackup'
+                        ? `确认删除 ${plugin.name} 的备份 ${local.backup?.from ?? ''}（${formatTime(local.backup?.at)}）？删除后无法恢复。`
+                        : local.kind === 'deleteAll'
+                          ? `确认删除 ${plugin.name} 的全部 ${(plugin.backups || []).length} 份备份？删除后无法回滚。`
+                          : `确认更新 ${plugin.name}？当前目录会先备份。${local.force ? '该源无法比较版本，将强制替换为上游最新内容。' : ''}`,
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      style: { ...S.button, ...S.danger },
+                      disabled: working,
+                      onClick: () => {
+                        if (local.kind === 'rollback') runRollback(plugin.name, local.backup);
+                        else if (local.kind === 'deleteBackup') deleteBackup(plugin.name, local.backup, false);
+                        else if (local.kind === 'deleteAll') deleteBackup(plugin.name, null, true);
+                        else runUpdate({ names: [plugin.name], confirm: true, force: Boolean(local.force) });
+                      },
+                    },
+                    local.kind === 'rollback'
+                      ? '确认回滚'
+                      : local.kind === 'deleteBackup' || local.kind === 'deleteAll'
+                        ? '确认删除'
+                        : '确认更新',
+                  ),
+                  h('button', { type: 'button', style: S.button, onClick: () => setPending(null) }, '取消'),
+                )
               : null,
             editing === plugin.name
               ? h(
@@ -385,10 +825,18 @@ window.__ModuleLoader__.load({
                 {
                   type: 'button',
                   style: { ...S.button, ...S.primary },
-                  disabled: working || !plugin.canUpdate || !check || check.loading || check.status === 'current' || check.status === 'error',
+                  disabled:
+                    working ||
+                    !plugin.canUpdate ||
+                    !check ||
+                    check.loading ||
+                    check.status === 'current' ||
+                    check.status === 'error' ||
+                    check.sourceOnly === true,
                   onClick: () => setPending({ kind: 'one', name: plugin.name, force: check.status === 'unknown' }),
                 },
-                '更新',
+                busyHere ? h('span', { style: { ...S.buttonFill, width: `${live.percent}%` } }) : null,
+                h('span', { style: S.label, title: live ? live.message : undefined }, busyHere ? `更新中 ${live.percent}%` : '更新'),
               ),
               h(
                 'button',
@@ -403,16 +851,22 @@ window.__ModuleLoader__.load({
                 },
                 '设置源',
               ),
-              plugin.backup
+              h(
+                'button',
+                { type: 'button', style: S.button, disabled: working, onClick: () => reloadPlugin(plugin.name) },
+                '重新加载',
+              ),
+              (plugin.backups || []).length
                 ? h(
                     'button',
                     {
                       type: 'button',
-                      style: { ...S.button, ...S.danger },
+                      style: S.button,
                       disabled: working,
-                      onClick: () => setPending({ kind: 'rollback', name: plugin.name }),
+                      onClick: () =>
+                        setExpanded((previous) => ({ ...previous, [plugin.name]: !previous[plugin.name] })),
                     },
-                    '回滚',
+                    expanded[plugin.name] ? '收起备份' : `备份 ${plugin.backups.length}`,
                   )
                 : null,
               !plugin.canUpdate
@@ -425,20 +879,65 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      name: 'dsh-offline-updater',
+      name: ID,
       inject: ['slots'],
       apply(ctx) {
-        return ctx.slots.inject('plugins.tab', () =>
-          ctx.slots.register(
-            {
-              name: 'plugins.tab',
-              id: 'dsh-offline-updater',
-              order: 5,
-              label: () => '离线更新',
-            },
-            Tab,
+        const disposers = [];
+        let iconDispose = null;
+
+        // Only the sidebar icon follows the preference. The main-panel entry stays registered, so
+        // hiding the icon can never pull the page out from under someone standing on it.
+        const setSidebarEntry = (enabled) => {
+          if (enabled && !iconDispose) {
+            iconDispose = ctx.slots.inject('sidebar.panellist', () =>
+              ctx.slots.register(
+                { name: 'sidebar.panellist', id: ID, order: 55, label: () => '离线更新' },
+                SidebarIcon,
+              ),
+            );
+            return;
+          }
+          if (!enabled && iconDispose) {
+            try {
+              iconDispose();
+            } catch {
+              /* ignore */
+            }
+            iconDispose = null;
+          }
+        };
+
+        prefListeners.add(setSidebarEntry);
+        disposers.push(() => prefListeners.delete(setSidebarEntry));
+
+        disposers.push(
+          ctx.slots.inject('main', () =>
+            ctx.slots.register({ name: 'main', key: ID }, () => h(Tab, { standalone: true })),
           ),
         );
+        disposers.push(
+          ctx.slots.inject('plugins.tab', () =>
+            ctx.slots.register({ name: 'plugins.tab', id: ID, order: 5, label: () => '离线更新' }, Tab),
+          ),
+        );
+
+        // Show the sidebar entry by default; the stored preference can hide it. If the Host half
+        // predates the settings route (before a restart), the entry still appears.
+        fetch(`${API}/settings`)
+          .then((response) => response.json())
+          .then((data) => setSidebarEntry(data?.settings?.sidebarEntry !== false))
+          .catch(() => setSidebarEntry(true));
+
+        return () => {
+          setSidebarEntry(false);
+          for (const dispose of disposers.reverse()) {
+            try {
+              dispose?.();
+            } catch {
+              /* ignore */
+            }
+          }
+        };
       },
     };
   },

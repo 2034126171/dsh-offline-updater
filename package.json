@@ -1,9 +1,22 @@
 {
   "name": "dsh-offline-updater",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Check npm and GitHub for newer versions of DSH plugins installed offline, then replace them with a backup.",
+  "description": "Check npm and GitHub for newer versions of DSH plugins installed offline, replace them with a backup, manage every kept backup, and reload the plugin in place.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "offline",
+    "updater"
+  ],
+  "homepage": "https://github.com/2034126171/dsh-offline-updater",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/2034126171/dsh-offline-updater.git"
+  },
+  "license": "MIT",
   "exports": {
     ".": "./lib/index.js",
     "./client": "./client/client.js",

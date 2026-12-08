@@ -7,11 +7,16 @@
 ## 能力
 
 - **插件页新增“离线更新”标签**：列出离线安装的插件、当前版本、安装路径和更新源；支持逐个或全部检查、更新、回滚、手动指定更新源。
-- **Agent 工具 `plugin_updates`**：同一套操作也可以通过对话调用（`list` / `check` / `update` / `rollback` / `source`）。
+- **侧边栏入口开关**：页面工具栏里有“在侧边栏显示入口”勾选框。开启后左侧边栏多一个图标，点一下直接进入本页面，不必先打开插件页再切标签；偏好会写入数据目录的 `settings.json`，重启后仍生效。
+- **就地确认**：点某个插件的“更新”或“回滚”时，确认条直接出现在该插件卡片内，不需要滚回页面顶部；页面顶部的确认只用于“全部更新”。
+- **实时进度**：更新过程中按钮内显示百分比进度填充，卡片内显示当前步骤（准备 / 下载 / 解压 / 校验 / 替换 / 完成）、正在处理的插件和步骤百分比，并随 Host 轮询刷新。
+- **完成后自动刷新并重新加载**：更新或回滚结束后自动重新拉取插件列表；Host 通过 Plugin Manager 关→开该 bundle，让新代码立刻生效，卡片内会说明“已重新加载”或“需要重启 DSH”。
+- **多份备份管理**：每个插件最多保留 3 份备份，卡片里可展开查看每份备份的版本、时间和来源，逐份“回滚到此版本”或“删除”，也能一次“删除全部备份”。备份时间按本地时间显示。
+- **源码包保护**：GitHub 的源码 tarball 不含构建产物（`lib/`）。检查阶段就会探测仓库是否提交了入口文件，缺失时标记“只有源码”并禁用更新，避免把插件换成无法加载的版本。
+- **Agent 工具 `plugin_updates`**：同一套操作也可以通过对话调用（`list` / `check` / `update` / `rollback` / `backup` / `reload` / `source`）。
 - **自动识别更新源**：优先读 `package.json` 的 `repository` / `homepage` 中的 GitHub 地址；没有时按 npm 包名查询 `registry.npmjs.org`。
-- **安全替换**：先把新版本解压到目标目录旁的临时目录，校验包名、版本和 bundle 声明，再把旧目录改名为隐藏备份、把新目录换入。失败会自动还原。
-- **回滚**：保留最近 3 份备份，可从界面或工具恢复。
-- **重启提示**：Host 代码替换后必须重启 DSH 才会加载新代码。
+- **安全替换**：先把新版本解压到目标目录旁的临时目录，校验包名、版本、bundle 声明和入口文件，再把旧目录改名为隐藏备份、把新目录换入。失败会自动还原。
+- **重启提示**：Plugin Manager 不可用、或该 bundle 声明必须重启时，会明确提示重启 DSH。
 
 ## 更新源写法
 
@@ -25,6 +30,8 @@
 | `github:owner/repo#v1.2.3` | 固定到指定 tag / 分支 |
 | `tar:https://host/path/pkg.tar.gz` | 直接 tarball 源（无版本比较，需要“强制更新”） |
 | `none` | 不检查 |
+
+仓库既没有 release 也没有 tag 时，插件会去读默认分支 `package.json` 里的 `version` 参与比较；仍然读不到才显示“未知”，需要勾选强制更新。npm 源会先确认 registry 上确实存在当前已安装的这个版本号——同名但不含该版本，通常意味着只是撞名的另一个项目（例如 `dsh-startup-animation` 本地 2.1.0 来自 `KylinQ01/dsh-startup-animation`，而 npm 上同名包是另一个作者的 3.x 项目），这时会拒绝自动更新并提示手动指定源。
 
 GitHub API 未认证时限速 60 次/小时。可在插件配置里设置 `githubToken`，或给 DSH 进程设置 `GITHUB_TOKEN` 环境变量。
 
@@ -45,7 +52,25 @@ GitHub API 未认证时限速 60 次/小时。可在插件配置里设置 `githu
         concurrency: 4
 ```
 
-`roots` 会追加到默认扫描位置：profile 的 `node_modules`、`$DSH_HOME/profiles/node_modules`、`$DSH_HOME/node_modules`、本插件所在 `node_modules`。`dataDir` 默认：设置了 `DSH_PROFILE_DIR` 时为 `<DSH_PROFILE_DIR>/.dsh-offline-updater`，否则为 `<DSH_HOME>/offline-updater`。
+`roots` 会追加到默认扫描位置：profile 的 `node_modules`、`$DSH_HOME/profiles/<每个 profile>/node_modules`、`$DSH_HOME/profiles/node_modules`、`$DSH_HOME/node_modules`、本插件所在 `node_modules`。`dataDir` 默认：设置了 `DSH_PROFILE_DIR` 时为 `<DSH_PROFILE_DIR>/.dsh-offline-updater`，否则为 `<DSH_HOME>/offline-updater`。
+
+数据目录里会保存 `sources.json`（手动指定的更新源）、`history.json`（可回滚的备份）和 `settings.json`（侧边栏入口开关）。
+
+## Host 路由
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/offline-updater/state` | 插件列表、每份备份、数据目录、当前进度、界面设置 |
+| GET | `/offline-updater/progress` | 当前更新/回滚的步骤进度（供页面轮询） |
+| GET/POST | `/offline-updater/settings` | 读取或保存界面设置（`sidebarEntry`） |
+| POST | `/offline-updater/check` | 检查更新 |
+| POST | `/offline-updater/update` | 下载并替换，随后重新加载该 bundle |
+| POST | `/offline-updater/rollback` | 回滚到指定或最近的备份，并重新加载 |
+| POST | `/offline-updater/reload` | 只重新加载一个已安装插件，不改文件 |
+| GET/POST/DELETE | `/offline-updater/backup` | 列出 / 删除单个或全部备份 |
+| POST | `/offline-updater/source` | 设置或清除手动更新源 |
+
+所有写操作都需要 `x-offline-updater: 1` 请求头，并校验同源 `Origin`。
 
 ## 安装
 
