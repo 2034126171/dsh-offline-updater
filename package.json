@@ -1,6 +1,6 @@
 {
   "name": "dsh-offline-updater",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Check npm and GitHub for newer versions of DSH plugins installed offline, replace them with a backup, manage every kept backup, and reload the plugin in place.",

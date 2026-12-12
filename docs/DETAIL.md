@@ -13,6 +13,19 @@ DSH 自带 Plugin Manager 的更新路径只覆盖“登记在 registry / Git �
 - 当前使用的更新源
 - 最近一次更新后可回滚的版本
 
+插件按**安装位置分组**显示，组标题写明它属于哪个 profile 以及对应的 `node_modules` 路径，例如：
+
+| 分组 | 含义 |
+| --- | --- |
+| `desktop 配置` | `profiles/desktop/node_modules`，只在这个 profile 生效 |
+| `web 配置` / `headless 配置` | 其它具名 profile |
+| `所有配置共享` | `profiles/node_modules`，被多个 profile 共享的提升目录 |
+| `DSH 主目录` | `$DSH_HOME/node_modules` |
+| `本插件所在目录` | 本插件自己的 `node_modules` |
+| 自定义路径 | `config.roots` 里手写的目录 |
+
+点分组标题可折叠/展开；顶部一排按钮可只看某一组（再点一次回到全部），右侧输入框按插件名、描述或更新源实时筛选，筛选时被收起的分组会临时展开以显示命中项。
+
 每个插件可执行：
 
 1. **检查**：查询上游最新版本，显示“有新版本 / 已最新 / 未知 / 检查失败”。若上游仓库没有提交入口文件（构建产物），会标记“只有源码”并禁用更新。

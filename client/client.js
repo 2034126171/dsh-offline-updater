@@ -165,6 +165,58 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-primary)',
         fontWeight: 500,
       },
+      group: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+      },
+      groupHeader: {
+        display: 'flex',
+        gap: 8,
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        padding: '8px 12px',
+        borderRadius: 10,
+        border: '1px solid var(--dsw-alias-border-l2)',
+        background: 'var(--dsw-alias-bg-layer-2)',
+        cursor: 'pointer',
+        userSelect: 'none',
+      },
+      groupTitle: {
+        fontSize: 13,
+        fontWeight: 600,
+        color: 'var(--dsw-alias-label-primary)',
+      },
+      groupPath: {
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: 11,
+        color: 'var(--dsw-alias-label-tertiary)',
+        overflowWrap: 'anywhere',
+      },
+      caret: {
+        display: 'inline-block',
+        width: 12,
+        textAlign: 'center',
+        color: 'var(--dsw-alias-label-tertiary)',
+        fontSize: 11,
+      },
+      chips: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' },
+      chip: {
+        font: 'inherit',
+        height: 26,
+        padding: '0 10px',
+        borderRadius: 999,
+        border: '1px solid var(--dsw-alias-border-l2)',
+        background: 'transparent',
+        color: 'var(--dsw-alias-label-secondary)',
+        cursor: 'pointer',
+        fontSize: 12,
+      },
+      chipActive: {
+        background: 'var(--dsw-alias-button-primary-fill)',
+        color: 'var(--dsw-alias-label-primary-foreground)',
+        borderColor: 'transparent',
+      },
     };
 
     function toneFor(status) {
@@ -250,6 +302,11 @@ window.__ModuleLoader__.load({
       const [sidebarOn, setSidebarOn] = useState(true);
       const [outcomes, setOutcomes] = useState({});
       const [expanded, setExpanded] = useState({});
+      /** Which group headers are open; a group with no entry here starts open. */
+      const [collapsed, setCollapsed] = useState({});
+      /** '' shows every group; otherwise the one group id being viewed. */
+      const [focusGroup, setFocusGroup] = useState('');
+      const [query, setQuery] = useState('');
       const mounted = useRef(true);
 
       useEffect(() => {
@@ -551,6 +608,35 @@ window.__ModuleLoader__.load({
       };
 
       const plugins = state?.plugins || [];
+
+      // Group membership comes from the Host so the page and the tool agree; the
+      // fallback keeps an older Host usable.
+      const groups = state?.groups?.length
+        ? state.groups
+        : [{ id: 'all', label: '全部插件', kind: 'custom', count: plugins.length, plugins }];
+
+      const needle = query.trim().toLowerCase();
+      const matches = (plugin) =>
+        !needle ||
+        plugin.name.toLowerCase().includes(needle) ||
+        (plugin.description || '').toLowerCase().includes(needle) ||
+        (plugin.source || '').toLowerCase().includes(needle);
+
+      const visibleGroups = groups
+        .filter((group) => !focusGroup || group.id === focusGroup)
+        .map((group) => ({ ...group, plugins: group.plugins.filter(matches) }))
+        .filter((group) => group.plugins.length > 0);
+
+      const shownCount = visibleGroups.reduce((sum, group) => sum + group.plugins.length, 0);
+      const groupTone = (kind) =>
+        kind === 'profile'
+          ? toneFor('update')
+          : kind === 'shared'
+            ? toneFor('current')
+            : kind === 'workspace'
+              ? { color: 'var(--dsw-alias-label-secondary)' }
+              : {};
+
       const overall = progress && progress.active
         ? {
             percent: Math.round(
@@ -562,89 +648,24 @@ window.__ModuleLoader__.load({
           }
         : null;
 
-      return h(
-        'div',
-        { style: standalone ? { ...S.page, ...S.standalone } : S.page },
-        h(
-          'div',
-          { style: S.header },
-          h('h2', { style: S.title }, '离线插件更新'),
-          h(
-            'p',
-            { style: S.subtitle },
-            '检查从 npm 或 GitHub 离线安装的插件；更新会先备份当前目录，再替换，并在 DSH 支持时自动重新加载插件。更新完成后列表会自动刷新。',
-          ),
-        ),
-        h(
-          'div',
-          { style: S.toolbar },
-          h('button', { type: 'button', style: S.button, onClick: refresh, disabled: working }, '刷新'),
-          h('button', { type: 'button', style: S.button, onClick: checkAll, disabled: working || !plugins.length }, '全部检查'),
-          h(
-            'button',
-            {
-              type: 'button',
-              style: { ...S.button, ...S.primary },
-              disabled: working || !plugins.length,
-              onClick: () => setPending({ kind: 'all' }),
-            },
-            working ? '处理中…' : '全部更新',
-          ),
-          h(
-            'label',
-            { style: S.label, title: '开启后，侧边栏会多一个「离线更新」图标，点开即可直接进入本页面。' },
-            h('input', {
-              type: 'checkbox',
-              checked: sidebarOn,
-              disabled: working,
-              onChange: toggleSidebar,
-            }),
-            '在侧边栏显示入口',
-          ),
-          state?.dataDir ? h('span', { style: S.mono }, `数据目录：${state.dataDir}`) : null,
-        ),
-        error ? h('div', { style: { ...S.banner, ...S.error } }, error) : null,
-        flash ? h('div', { style: { ...S.banner, ...S.success } }, flash) : null,
-        overall
-          ? h(
-              'div',
-              { style: { ...S.banner, display: 'flex', flexDirection: 'column', gap: 6 } },
-              h('span', null, `正在处理：${overall.message}`),
-              h(ProgressBar, { value: overall.percent }),
-            )
-          : null,
-        pending && pending.kind === 'all'
-          ? h(
-              'div',
-              { style: S.banner },
-              h(
-                'div',
-                { style: S.row },
-                h('span', null, `确认更新全部 ${plugins.length} 个插件？将逐个下载并替换目录，每个插件替换前都会备份。`),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    style: { ...S.button, ...S.danger },
-                    disabled: working,
-                    onClick: () => runUpdate({ all: true, confirm: true }),
-                  },
-                  '确认更新',
-                ),
-                h('button', { type: 'button', style: S.button, onClick: () => setPending(null) }, '取消'),
-              ),
-            )
-          : null,
-        !state && !error ? h('p', { style: S.note }, '加载中…') : null,
-        state && !plugins.length
-          ? h('p', { style: S.note }, '没有发现可更新的离线插件。插件应位于 profile、$DSH_HOME/profiles 或本插件所在的 node_modules 中。')
-          : null,
-        plugins.map((plugin) => {
-          const check = checks[plugin.name];
-          const local = pending && pending.name === plugin.name ? pending : null;
-          const live = progressOf(plugin.name, progress);
-          const busyHere = Boolean(live);
-          return h(
+      /** A group starts expanded; only an explicit click stores a collapsed flag. */
+      const isCollapsed = (id) => collapsed[id] === true;      const toggleGroup = (id) =>
+        setCollapsed((previous) => ({ ...previous, [id]: !previous[id] }));
+
+      const groupHint = (group) => {
+        if (group.kind === 'profile') return `D:\\…\\profiles\\${group.label.replace(/\s*配置$/, '')}\\node_modules`;
+        if (group.kind === 'shared') return 'profiles\\node_modules';
+        if (group.kind === 'home') return 'DSH_HOME\\node_modules';
+        if (group.kind === 'workspace') return '本插件所在的 node_modules';
+        return group.id.replace(/^custom:/, '');
+      };
+
+      const renderCard = (plugin) => {
+        const check = checks[plugin.name];
+        const local = pending && pending.name === plugin.name ? pending : null;
+        const live = progressOf(plugin.name, progress);
+        const busyHere = Boolean(live);
+        return h(
             'div',
             { key: plugin.name, style: busyHere ? { ...S.card, ...S.activeCard } : S.card },
             h(
@@ -873,6 +894,150 @@ window.__ModuleLoader__.load({
                 ? h('span', { style: S.note }, '该位置不可直接替换，请用 DSH 的插件管理或重启后重试。')
                 : null,
             ),
+          );
+      };
+
+      return h(
+        'div',
+        { style: standalone ? { ...S.page, ...S.standalone } : S.page },
+        h(
+          'div',
+          { style: S.header },
+          h('h2', { style: S.title }, '离线插件更新'),
+          h(
+            'p',
+            { style: S.subtitle },
+            '检查从 npm 或 GitHub 离线安装的插件；更新会先备份当前目录，再替换，并在 DSH 支持时自动重新加载插件。更新完成后列表会自动刷新。',
+          ),
+        ),
+        h(
+          'div',
+          { style: S.toolbar },
+          h('button', { type: 'button', style: S.button, onClick: refresh, disabled: working }, '刷新'),
+          h('button', { type: 'button', style: S.button, onClick: checkAll, disabled: working || !plugins.length }, '全部检查'),
+          h(
+            'button',
+            {
+              type: 'button',
+              style: { ...S.button, ...S.primary },
+              disabled: working || !plugins.length,
+              onClick: () => setPending({ kind: 'all' }),
+            },
+            working ? '处理中…' : '全部更新',
+          ),
+          h(
+            'label',
+            { style: S.label, title: '开启后，侧边栏会多一个「离线更新」图标，点开即可直接进入本页面。' },
+            h('input', {
+              type: 'checkbox',
+              checked: sidebarOn,
+              disabled: working,
+              onChange: toggleSidebar,
+            }),
+            '在侧边栏显示入口',
+          ),
+          state?.dataDir ? h('span', { style: S.mono }, `数据目录：${state.dataDir}`) : null,
+        ),
+        state && groups.length > 1
+          ? h(
+              'div',
+              { style: S.chips },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: focusGroup ? S.chip : { ...S.chip, ...S.chipActive },
+                  onClick: () => setFocusGroup(''),
+                },
+                `全部 ${plugins.length}`,
+              ),
+              ...groups.map((group) =>
+                h(
+                  'button',
+                  {
+                    key: group.id,
+                    type: 'button',
+                    style: focusGroup === group.id ? { ...S.chip, ...S.chipActive } : S.chip,
+                    title: groupHint(group),
+                    onClick: () => setFocusGroup(focusGroup === group.id ? '' : group.id),
+                  },
+                  `${group.label} ${group.count}`,
+                ),
+              ),
+              h('input', {
+                style: { ...S.input, flex: '0 1 200px', minWidth: 140 },
+                value: query,
+                placeholder: '按名称 / 来源筛选…',
+                onChange: (event) => setQuery(event.target.value),
+              }),
+              h(
+                'span',
+                { style: S.note },
+                needle ? `匹配 ${shownCount} 个` : `共 ${plugins.length} 个，${groups.length} 组`,
+              ),
+            )
+          : null,
+        error ? h('div', { style: { ...S.banner, ...S.error } }, error) : null,
+        flash ? h('div', { style: { ...S.banner, ...S.success } }, flash) : null,
+        overall
+          ? h(
+              'div',
+              { style: { ...S.banner, display: 'flex', flexDirection: 'column', gap: 6 } },
+              h('span', null, `正在处理：${overall.message}`),
+              h(ProgressBar, { value: overall.percent }),
+            )
+          : null,
+        pending && pending.kind === 'all'
+          ? h(
+              'div',
+              { style: S.banner },
+              h(
+                'div',
+                { style: S.row },
+                h('span', null, `确认更新全部 ${plugins.length} 个插件？将逐个下载并替换目录，每个插件替换前都会备份。`),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    style: { ...S.button, ...S.danger },
+                    disabled: working,
+                    onClick: () => runUpdate({ all: true, confirm: true }),
+                  },
+                  '确认更新',
+                ),
+                h('button', { type: 'button', style: S.button, onClick: () => setPending(null) }, '取消'),
+              ),
+            )
+          : null,
+        !state && !error ? h('p', { style: S.note }, '加载中…') : null,
+        state && !plugins.length
+          ? h('p', { style: S.note }, '没有发现可更新的离线插件。插件应位于 profile、$DSH_HOME/profiles 或本插件所在的 node_modules 中。')
+          : null,
+        state && plugins.length && !visibleGroups.length
+          ? h('p', { style: S.note }, '当前筛选没有匹配的插件。')
+          : null,
+        ...visibleGroups.map((group) => {
+          // A search result must never hide behind a collapsed group the user closed earlier.
+          const open = needle ? true : !isCollapsed(group.id);
+          return h(
+            'div',
+            { key: group.id, style: S.group },
+            h(
+              'div',
+              {
+                style: S.groupHeader,
+                onClick: () => toggleGroup(group.id),
+                role: 'button',
+                title: groupHint(group),
+              },
+              h('span', { style: S.caret }, open ? '▼' : '▶'),
+              h('span', { style: { ...S.groupTitle, ...groupTone(group.kind) } }, group.label),
+              h(Badge, null, `${group.plugins.length} 个`),
+              h('span', { style: S.groupPath }, groupHint(group)),
+              h('span', { style: { flex: 1 } }),
+              open ? null : h('span', { style: S.note }, '已收起'),
+            ),
+            open ? h('div', { style: S.group }, ...group.plugins.map(renderCard)) : null,
           );
         }),
       );
