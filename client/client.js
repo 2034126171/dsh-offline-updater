@@ -230,6 +230,35 @@ window.__ModuleLoader__.load({
       return h('span', { style: { ...S.badge, ...(style || {}) } }, children);
     }
 
+    /** Colour for a runtime verdict: green running, grey idle, red failed. */
+    function runtimeTone(status) {
+      if (status === 'running') {
+        return {
+          color: 'var(--dsw-alias-state-success-primary)',
+          borderColor: 'var(--dsw-alias-state-success-primary)',
+        };
+      }
+      if (status === 'failed') {
+        return {
+          color: 'var(--dsw-alias-state-error-primary)',
+          borderColor: 'var(--dsw-alias-state-error-primary)',
+        };
+      }
+      if (status === 'loading') return { color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' };
+      return { color: 'var(--dsw-alias-label-tertiary)' };
+    }
+
+    /** The runtime badge: whether DSH has this plugin enabled and running right now. */
+    function RuntimeBadge({ runtime }) {
+      if (!runtime) return null;
+      const dot = runtime.status === 'running' ? '● ' : runtime.status === 'failed' ? '✕ ' : '○ ';
+      return h(
+        Badge,
+        { style: runtimeTone(runtime.status) },
+        `${dot}${runtime.label}${runtime.phase && runtime.status === 'loading' ? `（${runtime.phase}）` : ''}`,
+      );
+    }
+
     function StatusBadge({ check }) {
       if (!check) return null;
       if (check.loading) return h(Badge, null, '检查中…');
@@ -628,6 +657,8 @@ window.__ModuleLoader__.load({
         .filter((group) => group.plugins.length > 0);
 
       const shownCount = visibleGroups.reduce((sum, group) => sum + group.plugins.length, 0);
+      const runningCount = plugins.filter((plugin) => plugin.runtime?.status === 'running').length;
+      const failedCount = plugins.filter((plugin) => plugin.runtime?.status === 'failed').length;
       const groupTone = (kind) =>
         kind === 'profile'
           ? toneFor('update')
@@ -649,7 +680,8 @@ window.__ModuleLoader__.load({
         : null;
 
       /** A group starts expanded; only an explicit click stores a collapsed flag. */
-      const isCollapsed = (id) => collapsed[id] === true;      const toggleGroup = (id) =>
+      const isCollapsed = (id) => collapsed[id] === true;
+      const toggleGroup = (id) =>
         setCollapsed((previous) => ({ ...previous, [id]: !previous[id] }));
 
       const groupHint = (group) => {
@@ -673,12 +705,25 @@ window.__ModuleLoader__.load({
               { style: S.row },
               h('span', { style: S.name }, plugin.name),
               h('span', { style: S.version }, `v${plugin.version}`),
+              h(RuntimeBadge, { runtime: plugin.runtime }),
               h(Badge, null, plugin.source),
               plugin.override ? h(Badge, null, '手动源') : null,
               plugin.managed ? h(Badge, { style: toneFor('error') }, 'pnpm 管理') : null,
               h('span', { style: { flex: 1 } }),
               h(StatusBadge, { check }),
             ),
+            plugin.runtime?.status === 'failed' && plugin.runtime.diagnostic
+              ? h('div', { style: S.error }, `加载失败：${plugin.runtime.diagnostic}`)
+              : null,
+            plugin.runtime?.status === 'not-registered' || plugin.runtime?.status === 'disabled'
+              ? h(
+                  'div',
+                  { style: S.note },
+                  plugin.runtime.status === 'disabled'
+                    ? 'DSH 已安装但当前配置里禁用了它，因此没有运行。'
+                    : '磁盘上有这份插件，但当前 profile 没有启用它，DSH 并未加载。',
+                )
+              : null,
             h('div', { style: S.mono }, plugin.path),
             check && !check.loading
               ? h(
@@ -975,6 +1020,13 @@ window.__ModuleLoader__.load({
                 { style: S.note },
                 needle ? `匹配 ${shownCount} 个` : `共 ${plugins.length} 个，${groups.length} 组`,
               ),
+              h(
+                'span',
+                { style: S.row },
+                h(Badge, { style: runtimeTone('running') }, `● 运行中 ${runningCount}`),
+                failedCount ? h(Badge, { style: runtimeTone('failed') }, `✕ 加载失败 ${failedCount}`) : null,
+                h(Badge, { style: runtimeTone('disabled') }, `○ 未运行 ${plugins.length - runningCount - failedCount}`),
+              ),
             )
           : null,
         error ? h('div', { style: { ...S.banner, ...S.error } }, error) : null,
@@ -1033,6 +1085,10 @@ window.__ModuleLoader__.load({
               h('span', { style: S.caret }, open ? '▼' : '▶'),
               h('span', { style: { ...S.groupTitle, ...groupTone(group.kind) } }, group.label),
               h(Badge, null, `${group.plugins.length} 个`),
+              (() => {
+                const running = group.plugins.filter((plugin) => plugin.runtime?.status === 'running').length;
+                return running ? h(Badge, { style: runtimeTone('running') }, `● 运行中 ${running}`) : null;
+              })(),
               h('span', { style: S.groupPath }, groupHint(group)),
               h('span', { style: { flex: 1 } }),
               open ? null : h('span', { style: S.note }, '已收起'),
