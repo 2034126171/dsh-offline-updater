@@ -217,6 +217,51 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-primary-foreground)',
         borderColor: 'transparent',
       },
+      statButton: {
+        font: 'inherit',
+        height: 24,
+        padding: '0 8px',
+        borderRadius: 999,
+        border: '1px solid var(--dsw-alias-border-l2)',
+        background: 'transparent',
+        cursor: 'pointer',
+        fontSize: 11,
+        display: 'inline-flex',
+        alignItems: 'center',
+      },
+      versionList: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 4,
+        padding: '6px 8px',
+        borderRadius: 10,
+        border: '1px solid var(--dsw-alias-border-l2)',
+        background: 'var(--dsw-alias-bg-layer-2)',
+      },
+      versionRow: {
+        display: 'flex',
+        gap: 8,
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        padding: '4px 6px',
+        borderRadius: 8,
+        cursor: 'pointer',
+        fontSize: 12,
+      },
+      versionRowActive: {
+        background: 'var(--dsw-alias-bg-layer-1)',
+        border: '1px solid var(--dsw-alias-brand-primary)',
+      },
+      versionRowDisabled: { opacity: 0.55, cursor: 'not-allowed' },
+      versionTitle: { fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
+      recBox: {
+        padding: '6px 10px',
+        borderRadius: 8,
+        border: '1px solid var(--dsw-alias-state-success-primary)',
+        color: 'var(--dsw-alias-state-success-primary)',
+        fontSize: 12,
+        lineHeight: 1.6,
+      },
     };
 
     function toneFor(status) {
@@ -256,6 +301,70 @@ window.__ModuleLoader__.load({
         Badge,
         { style: runtimeTone(runtime.status) },
         `${dot}${runtime.label}${runtime.phase && runtime.status === 'loading' ? `（${runtime.phase}）` : ''}`,
+      );
+    }
+
+    /** One selectable upstream version with its compatibility verdict. */
+    function VersionPicker({ plugin, check, chosen, onChoose }) {
+      const versions = check.versions || [];
+      const recommended = check.recommended || null;
+      const recommendedItem = versions.find((item) => item.version === recommended) || null;
+      const chosenItem = versions.find((item) => item.version === chosen) || null;
+      const why = (item) => {
+        if (item.sourceOnly === true) return '缺少构建产物，不能直接替换';
+        if (item.deprecated) return `已废弃：${item.deprecated}`;
+        if (item.compatibility?.compatible === false) return (item.compatibility.reasons || []).join('；') || '与当前环境不兼容';
+        if (item.compatibility?.compatible === null) return '该版本未声明 DSH 版本要求，无法确认兼容性';
+        return '与当前 DSH / Node 兼容';
+      };
+      return h(
+        'div',
+        { style: S.versionList },
+        h(
+          'div',
+          { style: S.row },
+          h('span', { style: S.note }, `可选版本 ${versions.length} 个（当前已装 ${plugin.version}）`),
+          h('span', { style: { flex: 1 } }),
+          recommendedItem
+            ? h(
+                'span',
+                { style: S.recBox },
+                `推荐 ${recommendedItem.version}：${why(recommendedItem)}`,
+              )
+            : h('span', { style: S.note }, '没有找到同时满足兼容与可替换的版本'),
+        ),
+        ...versions.map((item) =>
+          h(
+            'label',
+            {
+              key: item.version,
+              style: {
+                ...S.versionRow,
+                ...(chosen === item.version ? S.versionRowActive : {}),
+                ...(item.sourceOnly === true ? S.versionRowDisabled : {}),
+              },
+            },
+            h('input', {
+              type: 'radio',
+              name: `offline-updater-version-${plugin.name}`,
+              checked: chosen === item.version,
+              disabled: item.sourceOnly === true,
+              onChange: () => onChoose(item.version),
+            }),
+            h('span', { style: S.versionTitle }, item.version),
+            item.recommended ? h(Badge, { style: runtimeTone('running') }, '★ 推荐') : null,
+            item.prerelease ? h(Badge, null, '预发布') : null,
+            item.deprecated ? h(Badge, { style: toneFor('error') }, '已废弃') : null,
+            item.bundle === false ? h(Badge, { style: toneFor('error') }, '非 DSH 插件') : null,
+            item.sourceOnly === true ? h(Badge, { style: toneFor('error') }, '只有源码') : null,
+            h('span', { style: { flex: 1 } }),
+            h('span', { style: S.note }, why(item)),
+            item.publishedAt ? h('span', { style: S.mono }, formatTime(item.publishedAt)) : null,
+          ),
+        ),
+        chosenItem && chosenItem.compatibility?.compatible === false
+          ? h('div', { style: S.error }, `你选的 ${chosenItem.version} 与当前环境不兼容，更新会被拒绝。`)
+          : null,
       );
     }
 
@@ -336,6 +445,10 @@ window.__ModuleLoader__.load({
       /** '' shows every group; otherwise the one group id being viewed. */
       const [focusGroup, setFocusGroup] = useState('');
       const [query, setQuery] = useState('');
+      /** '' or one runtime bucket ('running' | 'failed' | 'not-running') chosen from the toolbar stats. */
+      const [runtimeFilter, setRuntimeFilter] = useState('');
+      /** Per-plugin chosen target version from the checked version list. */
+      const [selectedVersion, setSelectedVersion] = useState({});
       const mounted = useRef(true);
 
       useEffect(() => {
@@ -456,8 +569,7 @@ window.__ModuleLoader__.load({
         setFlash('');
         setProgress(null);
         try {
-          const data = await request('/update', { method: 'POST', body: JSON.stringify(payload) });
-          const lines = (data.results || []).map((item) => `${item.ok ? '✓' : '✗'} ${item.name}: ${item.message}`);
+          const data = await request('/update', { method: 'POST', body: JSON.stringify(payload) });          const lines = (data.results || []).map((item) => `${item.ok ? '✓' : '✗'} ${item.name}: ${item.message}`);
           setOutcomes((previous) => {
             const next = { ...previous };
             for (const item of data.results || []) {
@@ -650,15 +762,35 @@ window.__ModuleLoader__.load({
         plugin.name.toLowerCase().includes(needle) ||
         (plugin.description || '').toLowerCase().includes(needle) ||
         (plugin.source || '').toLowerCase().includes(needle);
+      const runtimeMatches = (plugin) =>
+        !runtimeFilter ||
+        (runtimeFilter === 'running'
+          ? plugin.runtime?.status === 'running'
+          : runtimeFilter === 'failed'
+            ? plugin.runtime?.status === 'failed'
+            : plugin.runtime?.status !== 'running' && plugin.runtime?.status !== 'failed');
 
       const visibleGroups = groups
         .filter((group) => !focusGroup || group.id === focusGroup)
-        .map((group) => ({ ...group, plugins: group.plugins.filter(matches) }))
+        .map((group) => ({ ...group, plugins: group.plugins.filter(matches).filter(runtimeMatches) }))
         .filter((group) => group.plugins.length > 0);
 
       const shownCount = visibleGroups.reduce((sum, group) => sum + group.plugins.length, 0);
       const runningCount = plugins.filter((plugin) => plugin.runtime?.status === 'running').length;
       const failedCount = plugins.filter((plugin) => plugin.runtime?.status === 'failed').length;
+      const idleCount = plugins.length - runningCount - failedCount;
+      /** One-line answer to "which plugins are in this runtime bucket". */
+      const runtimeBucketNames = (bucket) =>
+        plugins
+          .filter((plugin) =>
+            bucket === 'running'
+              ? plugin.runtime?.status === 'running'
+              : bucket === 'failed'
+                ? plugin.runtime?.status === 'failed'
+                : plugin.runtime?.status !== 'running' && plugin.runtime?.status !== 'failed',
+          )
+          .map((plugin) => plugin.name);
+      const runtimeFilterLabel = { running: '运行中', failed: '加载失败', 'not-running': '未运行' };
       const groupTone = (kind) =>
         kind === 'profile'
           ? toneFor('update')
@@ -697,6 +829,15 @@ window.__ModuleLoader__.load({
         const local = pending && pending.name === plugin.name ? pending : null;
         const live = progressOf(plugin.name, progress);
         const busyHere = Boolean(live);
+        const versions = check?.versions || [];
+        const chosen = selectedVersion[plugin.name] || check?.recommended || '';
+        const chosenItem = versions.find((item) => item.version === chosen) || null;
+        const chosenBlocked =
+          Boolean(chosenItem) &&
+          (chosenItem.sourceOnly === true ||
+            chosenItem.deprecated ||
+            chosenItem.bundle === false ||
+            chosenItem.compatibility?.compatible === false);
         return h(
             'div',
             { key: plugin.name, style: busyHere ? { ...S.card, ...S.activeCard } : S.card },
@@ -731,6 +872,14 @@ window.__ModuleLoader__.load({
                   { style: check.status === 'error' || check.sourceOnly ? S.error : S.note },
                   `${check.latest?.version ? `最新：${check.latest.version}　` : ''}${check.note || ''}`,
                 )
+              : null,
+            check && !check.loading && (check.versions || []).length
+              ? h(VersionPicker, {
+                  plugin,
+                  check,
+                  chosen: selectedVersion[plugin.name] || check.recommended || '',
+                  onChoose: (version) => setSelectedVersion((previous) => ({ ...previous, [plugin.name]: version })),
+                })
               : null,
             check?.sourceOnly === true
               ? h('div', { style: S.note }, '上游仓库只有源码（没有 lib/ 构建产物），已禁用更新以免插件无法加载。可以改用 npm 源，或换成带构建产物的 tarball。')
@@ -840,19 +989,25 @@ window.__ModuleLoader__.load({
                         ? `确认删除 ${plugin.name} 的备份 ${local.backup?.from ?? ''}（${formatTime(local.backup?.at)}）？删除后无法恢复。`
                         : local.kind === 'deleteAll'
                           ? `确认删除 ${plugin.name} 的全部 ${(plugin.backups || []).length} 份备份？删除后无法回滚。`
-                          : `确认更新 ${plugin.name}？当前目录会先备份。${local.force ? '该源无法比较版本，将强制替换为上游最新内容。' : ''}`,
+                          : `确认把 ${plugin.name} 更新到 ${local.versionLabel || `v${plugin.version}`}？${local.recommended ? '（推荐版本）' : ''}当前目录会先备份。${local.incompatible ? '⚠ 该版本与当前环境不兼容，更新会被拒绝。' : ''}${local.force && !local.version ? '该源无法比较版本，将强制替换为上游最新内容。' : ''}`,
                   ),
                   h(
                     'button',
                     {
                       type: 'button',
                       style: { ...S.button, ...S.danger },
-                      disabled: working,
+                      disabled: working || Boolean(local.incompatible),
                       onClick: () => {
                         if (local.kind === 'rollback') runRollback(plugin.name, local.backup);
                         else if (local.kind === 'deleteBackup') deleteBackup(plugin.name, local.backup, false);
                         else if (local.kind === 'deleteAll') deleteBackup(plugin.name, null, true);
-                        else runUpdate({ names: [plugin.name], confirm: true, force: Boolean(local.force) });
+                        else
+                          runUpdate({
+                            names: [plugin.name],
+                            confirm: true,
+                            force: Boolean(local.force),
+                            ...(local.version ? { version: local.version } : {}),
+                          });
                       },
                     },
                     local.kind === 'rollback'
@@ -896,10 +1051,25 @@ window.__ModuleLoader__.load({
                     !plugin.canUpdate ||
                     !check ||
                     check.loading ||
-                    check.status === 'current' ||
                     check.status === 'error' ||
-                    check.sourceOnly === true,
-                  onClick: () => setPending({ kind: 'one', name: plugin.name, force: check.status === 'unknown' }),
+                    check.sourceOnly === true ||
+                    check.status === 'current' ||
+                    chosenBlocked,
+                  onClick: () => {
+                    const chosen = selectedVersion[plugin.name] || check?.recommended || '';
+                    const chosenItem = (check?.versions || []).find((item) => item.version === chosen);
+                    setPending({
+                      kind: 'one',
+                      name: plugin.name,
+                      force: check.status === 'unknown' || !chosen,
+                      version: chosen || undefined,
+                      recommended: chosenItem?.recommended === true || chosen === (check?.recommended || ''),
+                      versionLabel: chosenItem
+                        ? `${chosenItem.version}${chosenItem.compatibility?.compatible === true ? '（兼容当前环境）' : chosenItem.compatibility?.compatible === false ? '（与当前环境不兼容）' : '（兼容性未知）'}`
+                        : '',
+                      incompatible: chosenItem?.compatibility?.compatible === false,
+                    });
+                  },
                 },
                 busyHere ? h('span', { style: { ...S.buttonFill, width: `${live.percent}%` } }) : null,
                 h('span', { style: S.label, title: live ? live.message : undefined }, busyHere ? `更新中 ${live.percent}%` : '更新'),
@@ -1020,13 +1190,64 @@ window.__ModuleLoader__.load({
                 { style: S.note },
                 needle ? `匹配 ${shownCount} 个` : `共 ${plugins.length} 个，${groups.length} 组`,
               ),
+            )
+          : null,
+        state && plugins.length
+          ? h(
+              'div',
+              { style: S.chips },
+              h('span', { style: S.note }, '运行状态：'),
               h(
-                'span',
-                { style: S.row },
-                h(Badge, { style: runtimeTone('running') }, `● 运行中 ${runningCount}`),
-                failedCount ? h(Badge, { style: runtimeTone('failed') }, `✕ 加载失败 ${failedCount}`) : null,
-                h(Badge, { style: runtimeTone('disabled') }, `○ 未运行 ${plugins.length - runningCount - failedCount}`),
+                'button',
+                {
+                  type: 'button',
+                  style: { ...S.statButton, ...runtimeTone('running'), ...(runtimeFilter === 'running' ? S.chipActive : {}) },
+                  title: '只看运行中的插件',
+                  onClick: () => setRuntimeFilter(runtimeFilter === 'running' ? '' : 'running'),
+                },
+                `● 运行中 ${runningCount}`,
               ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: { ...S.statButton, ...runtimeTone('failed'), ...(runtimeFilter === 'failed' ? S.chipActive : {}) },
+                  title: '只看加载失败的插件',
+                  onClick: () => setRuntimeFilter(runtimeFilter === 'failed' ? '' : 'failed'),
+                },
+                `✕ 加载失败 ${failedCount}`,
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: { ...S.statButton, ...runtimeTone('disabled'), ...(runtimeFilter === 'not-running' ? S.chipActive : {}) },
+                  title: '只看未运行的插件',
+                  onClick: () => setRuntimeFilter(runtimeFilter === 'not-running' ? '' : 'not-running'),
+                },
+                `○ 未运行 ${idleCount}`,
+              ),
+            )
+          : null,
+        runtimeFilter && plugins.length
+          ? h(
+              'div',
+              { style: { ...S.banner, display: 'flex', flexDirection: 'column', gap: 4 } },
+              h(
+                'div',
+                { style: S.row },
+                h(
+                  'span',
+                  { style: S.note },
+                  `${runtimeFilterLabel[runtimeFilter]}的插件（${runtimeBucketNames(runtimeFilter).length} 个）：`,
+                ),
+                h(
+                  'button',
+                  { type: 'button', style: S.button, onClick: () => setRuntimeFilter('') },
+                  '显示全部',
+                ),
+              ),
+              h('div', { style: S.note }, runtimeBucketNames(runtimeFilter).join('、') || '（无）'),
             )
           : null,
         error ? h('div', { style: { ...S.banner, ...S.error } }, error) : null,
