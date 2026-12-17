@@ -2,7 +2,7 @@
 
 给 DeepSeek Harness 用的离线插件更新器。它扫描当前 profile 与本插件所在 `node_modules` 里的 DSH 插件，检查 npm / GitHub 上是否有新版本，并把新版本下载、解包、备份后替换到原目录。
 
-仓库：<https://github.com/2034126171/dsh-offline-updater>　当前版本 **1.3.0**（见 [CHANGELOG.md](./CHANGELOG.md)）。
+仓库：<https://github.com/2034126171/dsh-offline-updater>　当前版本 **1.4.0**（见 [CHANGELOG.md](./CHANGELOG.md)）。
 
 > 这是本地 / Git 安装用的插件包，`private` 为 `true`，不会发布到 npm。
 
@@ -20,7 +20,7 @@
 - **多份备份管理**：每个插件最多保留 3 份备份，卡片里可展开查看每份备份的版本、时间和来源，逐份“回滚到此版本”或“删除”，也能一次“删除全部备份”。备份时间按本地时间显示。
 - **源码包保护**：GitHub 的源码 tarball 不含构建产物（`lib/`）。检查阶段就会探测仓库是否提交了入口文件，缺失时标记“只有源码”并禁用更新，避免把插件换成无法加载的版本。
 - **Agent 工具 `plugin_updates`**：同一套操作也可以通过对话调用（`list` / `check` / `update` / `rollback` / `backup` / `reload` / `source`）。
-- **自动识别更新源**：优先读 `package.json` 的 `repository` / `homepage` 中的 GitHub 地址；没有时按 npm 包名查询 `registry.npmjs.org`。
+- **自动识别更新源**：优先读 `package.json` 的 `repository` / `homepage` 中的 GitHub 地址；没有时按 npm 包名查询 `registry.npmjs.org`。**安装来源**与**更新源**分开显示：安装来源取自 profile 清单记录（`npm` 版本范围 / `github:` / `git+` / `link:`），更新源才是真正去拉更新的地址（手动指定 > 安装记录 > package.json 推测）。
 - **安全替换**：先把新版本解压到目标目录旁的临时目录，校验包名、版本、bundle 声明和入口文件，再把旧目录改名为隐藏备份、把新目录换入。失败会自动还原。
 - **重启提示**：Plugin Manager 不可用、或该 bundle 声明必须重启时，会明确提示重启 DSH。
 

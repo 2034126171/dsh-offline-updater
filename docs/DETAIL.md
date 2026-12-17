@@ -37,6 +37,17 @@ DSH 自带 Plugin Manager 的更新路径只覆盖“登记在 registry / Git �
 
 工具栏显示全局的 `运行中 / 加载失败 / 未运行` 计数，分组标题显示该组运行中的数量。这三个统计是按钮：点任意一个只显示属于该状态的插件，并在上方列出该状态的完整插件名单；再点一次或点“显示全部”恢复。
 
+### 安装来源与更新源
+
+插件卡片上同时显示两件事，不再混为一谈：
+
+| 概念 | 含义 | 数据来源 |
+| --- | --- | --- |
+| **安装来源**（`来自 npm` / `来自 Git` / `本地链接`） | DSH 当初是怎么把它装进来的 | 各 profile 的 `package.json` 里 `dependencies` 记录：版本范围/tag → npm，`github:` / `git+` → Git，`link:` / `file:` → 本地链接 |
+| **更新源**（`更新源 npm:xxx` / `github:o/r`） | 点更新时实际去哪里下载 | 手动指定 > 安装记录 > package.json 的 `repository` / `homepage` 推测（会标注“按 package.json 推测”） |
+
+为什么不能只看 `package.json`：绝大多数 npm 包都在 `repository` 里写着 GitHub 仓库地址，但用户是用 `dsh plugin add dsh-context` 从 npm 安装的——安装渠道是 npm，不是 Git。插件现在会读取 profile 清单里的依赖记录来判断安装来源，只有记录里找不到时才回退到推测。随 meta bundle 一起装进来的子插件会显示“随 xxx 安装”。
+
 检查某个插件后，卡片里会出现**可选版本**列表：
 
 - 列出所有比已安装版本新的版本（npm 来自 registry，GitHub 来自 release / tag），默认选中推荐版本。

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.0
+
+修复"所有插件都显示来自 github"的误导：把**安装来源**和**更新源**分开，安装来源以 DSH profile 清单记录为准。
+
+### 修复
+
+- **来源误判**：此前更新源靠 `package.json` 的 `repository` / `homepage` 推测，而绝大多数 npm 包都会把仓库指向 GitHub，导致用 `dsh plugin add` 从 npm 安装的插件（如 `dsh-context`、`billion-context`、`dsh-whale-widget`）被显示成 `github:...`。现在先读取各 profile 的 `package.json` 依赖记录：版本范围 / tag 判为 npm，`github:` / `git+` 判为 Git，`link:` / `file:` 判为本地链接；只有没有记录时才回退到 package.json 推测，并明确标注"按 package.json 推测"。
+- **传递依赖**：随某个 meta bundle 安装的子插件（如 `@linxin666/dsh-agents` 随 `@linxin666/dsh-web-all`）也能识别出来源，并标明"随 xxx 安装"。
+
+### 新增
+
+- **安装来源徽标**：卡片上新增 `来自 npm` / `来自 Git` / `本地链接` 等徽标，并有一行"安装来源：…，登记在 desktop 配置，记录：^0.84.1"。
+- **更新源标注**：`更新源 npm:dsh-context（按安装记录）`，或 `手动指定` / `按 package.json 推测`，与安装来源分开展示，不再混为一谈。
+- **Host 侧 `origin` 与 `sourceBasis`**：`/offline-updater/state` 每个插件新增 `origin`（`kind` / `spec` / `profile` / `transitive` / `parent`）与 `sourceBasis`（`override` / `recorded` / `inferred`）；`plugin_updates list` 也会输出安装来源。
+- 更新源优先级：手动指定 > 安装记录（npm 版本范围或 GitHub spec）> package.json 推测。
+
 ## 1.3.0
 
 工具栏的运行状态统计可点开列出名单；检查插件后可挑选具体版本并给出推荐。

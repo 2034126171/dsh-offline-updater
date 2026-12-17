@@ -293,6 +293,38 @@ window.__ModuleLoader__.load({
       return { color: 'var(--dsw-alias-label-tertiary)' };
     }
 
+    /** Where DSH installed the plugin from, as recorded in the profile manifest. */
+    function originBadge(plugin) {
+      const origin = plugin.origin;
+      if (!origin || !origin.kind) return null;
+      const label =
+        origin.kind === 'npm'
+          ? '来自 npm'
+          : origin.kind === 'git'
+            ? '来自 Git'
+            : origin.kind === 'local'
+              ? '本地链接'
+              : origin.kind === 'tarball'
+                ? '来自 tarball'
+                : origin.kind;
+      const tone =
+        origin.kind === 'npm'
+          ? { color: 'var(--dsw-alias-state-success-primary)', borderColor: 'var(--dsw-alias-state-success-primary)' }
+          : origin.kind === 'local'
+            ? { color: 'var(--dsw-alias-label-tertiary)' }
+            : {};
+      const detail = origin.transitive ? `（随 ${origin.parent || '上级插件'} 安装）` : '';
+      return h(Badge, { style: tone, title: origin.spec ? `安装记录：${origin.spec}` : undefined }, `${label}${detail}`);
+    }
+
+    /** How the update source was decided: recorded install origin, manual override, or inferred. */
+    function sourceBasisLabel(plugin) {
+      if (plugin.override || plugin.sourceBasis === 'override') return '手动指定';
+      if (plugin.sourceBasis === 'recorded') return '按安装记录';
+      if (plugin.sourceBasis === 'inferred') return '按 package.json 推测';
+      return '';
+    }
+
     /** The runtime badge: whether DSH has this plugin enabled and running right now. */
     function RuntimeBadge({ runtime }) {
       if (!runtime) return null;
@@ -847,11 +879,26 @@ window.__ModuleLoader__.load({
               h('span', { style: S.name }, plugin.name),
               h('span', { style: S.version }, `v${plugin.version}`),
               h(RuntimeBadge, { runtime: plugin.runtime }),
-              h(Badge, null, plugin.source),
+              originBadge(plugin),
+              h(Badge, { title: '更新时使用的来源' }, `更新源 ${plugin.source}`),
               plugin.override ? h(Badge, null, '手动源') : null,
               plugin.managed ? h(Badge, { style: toneFor('error') }, 'pnpm 管理') : null,
               h('span', { style: { flex: 1 } }),
               h(StatusBadge, { check }),
+            ),
+            plugin.origin || plugin.sourceBasis
+              ? h(
+                  'div',
+                  { style: S.note },
+                  plugin.origin
+                    ? `安装来源：${plugin.origin.kind === 'npm' ? 'npm' : plugin.origin.kind === 'git' ? 'Git' : plugin.origin.kind === 'local' ? '本地链接' : plugin.origin.kind}${plugin.origin.transitive ? `（随 ${plugin.origin.parent || '上级插件'} 安装）` : ''}${plugin.origin.profile ? `，登记在 ${plugin.origin.profile} 配置` : ''}${plugin.origin.spec ? `，记录：${plugin.origin.spec}` : ''}`
+                    : '安装来源：未在当前 profile 的依赖清单中找到（可能是离线放入的目录）',
+                )
+              : null,
+            h(
+              'div',
+              { style: S.note },
+              `更新源：${plugin.source}${sourceBasisLabel(plugin) ? `（${sourceBasisLabel(plugin)}）` : ''}`,
             ),
             plugin.runtime?.status === 'failed' && plugin.runtime.diagnostic
               ? h('div', { style: S.error }, `加载失败：${plugin.runtime.diagnostic}`)
@@ -1082,7 +1129,7 @@ window.__ModuleLoader__.load({
                   disabled: working,
                   onClick: () => {
                     setEditing(plugin.name);
-                    setDraft(plugin.source === '自动识别' ? '' : plugin.source);
+                    setDraft(plugin.override ? plugin.source : '');
                   },
                 },
                 '设置源',
