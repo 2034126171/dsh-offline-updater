@@ -2,7 +2,7 @@
 
 给 DeepSeek Harness 用的离线插件更新器。它扫描当前 profile 与本插件所在 `node_modules` 里的 DSH 插件，检查 npm / GitHub 上是否有新版本，并把新版本下载、解包、备份后替换到原目录。
 
-仓库：<https://github.com/2034126171/dsh-offline-updater>　当前版本 **1.4.0**（见 [CHANGELOG.md](./CHANGELOG.md)）。
+仓库：<https://github.com/2034126171/dsh-offline-updater>　当前版本 **1.5.0**（见 [CHANGELOG.md](./CHANGELOG.md)）。
 
 > 这是本地 / Git 安装用的插件包，`private` 为 `true`，不会发布到 npm。
 
@@ -11,6 +11,8 @@
 - **插件页新增“离线更新”标签**：列出离线安装的插件、当前版本、安装路径和更新源；支持逐个或全部检查、更新、回滚、手动指定更新源。
 - **按安装位置分组**：列表按扫描根目录分组（`desktop 配置` / `web 配置` / `所有配置共享` / `本插件所在目录` …），每组显示数量与路径提示；点标题可折叠，顶部可只看某一组，也可按名称或来源筛选。
 - **运行状态提示**：每张卡片显示 DSH 当前是否真的加载了这个插件——`● 运行中`、`○ 已禁用`、`○ 未启用`（磁盘上有但当前 profile 没登记）、`✕ 加载失败`（附加载错误）。顶部和每个分组还有运行中数量统计。
+- **依赖健康检查**：对每个**没有在运行**的插件，按 Node 的解析规则（从插件真实目录逐级向上找 `node_modules`，最后看 `NODE_PATH`）探测 `dependencies` / `optionalDependencies` 是否真的能解析、已装版本是否满足声明的范围。缺依赖时卡片用红字列出缺哪些包、哪些版本不符，并给出原因说明——这通常是"插件在磁盘上、也在 profile 里启用了，却怎么都不运行"的根因。已经正常运行中的插件不做此项告警（它的声明缺失项显然并不需要，多半已打进构建产物）。
+- **一键补装依赖**：红字提示旁有"补装依赖（N）"按钮，确认后在**该插件自己的目录**里运行 `npm install --omit=dev --no-package-lock --legacy-peer-deps`，把依赖装进 `<插件目录>/node_modules`（无论插件被放在哪个共享目录，Node 都一定会先看这里）；peer 依赖视为宿主提供，不会去装。装完自动重新探测、重新加载该插件并报告结果。工具里对应 `plugin_updates` 的 `deps` 动作。
 - **状态统计可点开**：工具栏的 `● 运行中` / `✕ 加载失败` / `○ 未运行` 变成按钮，点任意一个就只列出属于该状态的插件（同时显示完整名单），再点一次或点“显示全部”恢复。
 - **可选版本与推荐**：检查某个插件后列出所有比已装版本新的版本，每行标明与当前 DSH / Node 的兼容性、是否预发布、是否废弃、是否带 DSH bundle；并给出一个推荐版本（不兼容、已废弃、源码包或非 bundle 的版本不会被推荐）。选好版本再更新，会在请求里指定该版本。
 - **侧边栏入口开关**：页面工具栏里有“在侧边栏显示入口”勾选框。开启后左侧边栏多一个图标，点一下直接进入本页面，不必先打开插件页再切标签；偏好会写入数据目录的 `settings.json`，重启后仍生效。
@@ -19,7 +21,7 @@
 - **完成后自动刷新并重新加载**：更新或回滚结束后自动重新拉取插件列表；Host 通过 Plugin Manager 关→开该 bundle，让新代码立刻生效，卡片内会说明“已重新加载”或“需要重启 DSH”。
 - **多份备份管理**：每个插件最多保留 3 份备份，卡片里可展开查看每份备份的版本、时间和来源，逐份“回滚到此版本”或“删除”，也能一次“删除全部备份”。备份时间按本地时间显示。
 - **源码包保护**：GitHub 的源码 tarball 不含构建产物（`lib/`）。检查阶段就会探测仓库是否提交了入口文件，缺失时标记“只有源码”并禁用更新，避免把插件换成无法加载的版本。
-- **Agent 工具 `plugin_updates`**：同一套操作也可以通过对话调用（`list` / `check` / `update` / `rollback` / `backup` / `reload` / `source`）。
+- **Agent 工具 `plugin_updates`**：同一套操作也可以通过对话调用（`list` / `check` / `update` / `rollback` / `backup` / `reload` / `source` / `deps`）。
 - **自动识别更新源**：优先读 `package.json` 的 `repository` / `homepage` 中的 GitHub 地址；没有时按 npm 包名查询 `registry.npmjs.org`。**安装来源**与**更新源**分开显示：安装来源取自 profile 清单记录（`npm` 版本范围 / `github:` / `git+` / `link:`），更新源才是真正去拉更新的地址（手动指定 > 安装记录 > package.json 推测）。
 - **安全替换**：先把新版本解压到目标目录旁的临时目录，校验包名、版本、bundle 声明和入口文件，再把旧目录改名为隐藏备份、把新目录换入。失败会自动还原。
 - **重启提示**：Plugin Manager 不可用、或该 bundle 声明必须重启时，会明确提示重启 DSH。
@@ -75,6 +77,7 @@ GitHub API 未认证时限速 60 次/小时。可在插件配置里设置 `githu
 | POST | `/offline-updater/reload` | 只重新加载一个已安装插件，不改文件 |
 | GET/POST/DELETE | `/offline-updater/backup` | 列出 / 删除单个或全部备份 |
 | POST | `/offline-updater/source` | 设置或清除手动更新源 |
+| POST | `/offline-updater/deps` | 在该插件目录内补装缺失的运行时依赖（`{ name, confirm: true }`），随后重新加载 |
 
 所有写操作都需要 `x-offline-updater: 1` 请求头，并校验同源 `Origin`。
 
@@ -108,6 +111,7 @@ dsh-offline-updater/
   lib/index.js        Host 入口、HTTP 路由、plugin_updates 工具
   lib/updater.js      扫描、检查、下载替换、回滚、备份管理与重载
   lib/sources.js      更新源解析与 npm/GitHub 查询
+  lib/deps.js         运行时依赖探测（按 Node 解析链找包、校验版本范围）
   lib/tar.js          安全 tar/tar.gz 解包
   lib/fsutil.js       JSON 状态读写
   lib/versions.js     版本比较

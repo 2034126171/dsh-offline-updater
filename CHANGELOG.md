@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.0
+
+排查"在共享目录里的插件怎么都不运行"后新增：**依赖健康检查 + 一键补装依赖**。
+
+### 新增
+
+- **运行时依赖探测**（`lib/deps.js`）：按 Node 的解析规则从插件真实目录逐级向上查 `node_modules`（最后看 `NODE_PATH`），对 `dependencies` / `optionalDependencies` 逐项判断"能否解析到"以及"已装版本是否满足声明的范围"；`file:` / `link:` / `workspace:` / Git URL / dist-tag 只查存在性。纯读文件，不 import 插件、不执行插件代码。
+- **状态接口与列表**：`/offline-updater/state` 每个插件新增 `dependencies: { checked, ok, missing[], mismatch[], optionalMissing[], peersMissing[] }`；`plugin_updates list` / `check` 摘要同样会带上缺失说明。
+- **卡片告警**：对**没有在运行**的插件，依赖缺失或版本不符时用红字列出具体缺哪些包、哪些版本不对，并说明"插件会因找不到这些包而无法加载；更新版本不会补上它们"。已处于运行中的插件不告警。
+- **一键补装**：红字旁的"补装依赖（N）"按钮 → 卡片内确认 → Host 在该插件自己的目录里运行 `npm install --omit=dev --no-audit --no-fund --no-package-lock --legacy-peer-deps`，装进 `<插件目录>/node_modules`；随后重新探测、尝试就地重载并回报结果。pnpm 管理的插件禁用此按钮。
+- **新路由** `POST /offline-updater/deps`（`{ name, confirm: true }`）；**工具** `plugin_updates` 新增 `deps` 动作（同样需要 `confirm`）。
+
+### 说明
+
+- 之前为什么共享目录里的 dsh-im / wallpaper-engine 跑不起来：它们是 `link:` 进 profile 的，真实路径在 `profiles\node_modules\...`，Node 从真实路径向上找依赖时不会经过 `profiles\desktop\node_modules`；而它们的普通 `dependencies`（dsh-im 10 个、wallpaper-engine 10 个含 8 个同仓子包）从未被安装。更新源码解决不了缺依赖。现在用本插件的"补装依赖"即可，或手动 `npm install --prefix <插件目录>`。
+
 ## 1.4.0
 
 修复"所有插件都显示来自 github"的误导：把**安装来源**和**更新源**分开，安装来源以 DSH profile 清单记录为准。

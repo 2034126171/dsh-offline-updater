@@ -276,6 +276,37 @@ window.__ModuleLoader__.load({
     }
 
     /** Colour for a runtime verdict: green running, grey idle, red failed. */
+    /**
+     * What is wrong with a plugin's runtime dependencies, or null when every
+     * declared dependency resolves to a satisfying version.
+     */
+    function dependencyIssues(probe) {
+      if (!probe || !probe.checked || probe.ok) return null;
+      const missing = probe.missing || [];
+      const mismatch = probe.mismatch || [];
+      const total = missing.length + mismatch.length;
+      if (!total) return null;
+      return { missing, mismatch, total };
+    }
+
+    /** One readable clause for the confirm bar and the outcome banner. */
+    function dependencyText(issues) {
+      if (!issues) return '';
+      const parts = [];
+      if (issues.missing.length) {
+        const names = issues.missing.slice(0, 5).map((item) => item.name).join('、');
+        parts.push(`缺少 ${issues.missing.length} 个依赖（${names}${issues.missing.length > 5 ? ' 等' : ''}）`);
+      }
+      if (issues.mismatch.length) {
+        const shown = issues.mismatch
+          .slice(0, 3)
+          .map((item) => `${item.name} 要 ${item.range}，装的是 ${item.installed}`)
+          .join('；');
+        parts.push(`版本不符 ${issues.mismatch.length} 个（${shown}${issues.mismatch.length > 3 ? ' 等' : ''}）`);
+      }
+      return parts.join('；');
+    }
+
     function runtimeTone(status) {
       if (status === 'running') {
         return {
@@ -741,6 +772,50 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const installDeps = async (name) => {
+        setPending(null);
+        setWorking(true);
+        setError('');
+        setFlash('');
+        setProgress(null);
+        try {
+          const data = await request('/deps', { method: 'POST', body: JSON.stringify({ name, confirm: true }) });
+          const remaining = dependencyIssues(data.probe);
+          let message;
+          if (data.alreadyComplete) message = '运行时依赖已经齐全，无需安装。';
+          else if (data.ok) {
+            const suffix = data.reload?.reloaded
+              ? '插件已重新加载。'
+              : `需要重启 DSH 后生效${data.reload?.reason ? `（${data.reload.reason}）` : ''}。`;
+            message = `已安装依赖（${(data.installed || []).join('、')}）；${suffix}`;
+          } else {
+            message = `依赖安装后仍不完整：${dependencyText(remaining) || '请查看 DSH 日志。'}`;
+          }
+          setOutcomes((previous) => ({ ...previous, [name]: { ok: data.ok === true, message, at: Date.now() } }));
+          if (data.ok) setFlash(`${name}：${message}`);
+          setChecks((previous) => {
+            const next = { ...previous };
+            delete next[name];
+            return next;
+          });
+          await refresh();
+        } catch (failure) {
+          setOutcomes((previous) => ({
+            ...previous,
+            [name]: { ok: false, message: `补装依赖失败：${failure.message}`, at: Date.now() },
+          }));
+          setError(failure.message);
+        } finally {
+          setWorking(false);
+          try {
+            const data = await request('/progress');
+            setProgress(data.progress || null);
+          } catch {
+            /* ignore */
+          }
+        }
+      };
+
       const saveSource = async (name) => {
         setWorking(true);
         setError('');
@@ -912,6 +987,28 @@ window.__ModuleLoader__.load({
                     : '磁盘上有这份插件，但当前 profile 没有启用它，DSH 并未加载。',
                 )
               : null,
+            plugin.runtime?.status !== 'running' && dependencyIssues(plugin.dependencies)
+              ? h(
+                  'div',
+                  { style: { ...S.row, alignItems: 'flex-start' } },
+                  h(
+                    'div',
+                    { style: { ...S.error, flex: 1, minWidth: 200 } },
+                    `运行时依赖不完整：${dependencyText(dependencyIssues(plugin.dependencies))}。插件会因找不到这些包而无法加载；更新版本不会补上它们。`,
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      style: { ...S.button, ...S.primary },
+                      disabled: working || plugin.managed,
+                      title: plugin.managed ? 'pnpm 管理的插件请用包管理器补装依赖' : '在该插件目录内运行 npm install',
+                      onClick: () => setPending({ kind: 'deps', name: plugin.name }),
+                    },
+                    `补装依赖（${dependencyIssues(plugin.dependencies).total}）`,
+                  ),
+                )
+              : null,
             h('div', { style: S.mono }, plugin.path),
             check && !check.loading
               ? h(
@@ -1036,7 +1133,9 @@ window.__ModuleLoader__.load({
                         ? `确认删除 ${plugin.name} 的备份 ${local.backup?.from ?? ''}（${formatTime(local.backup?.at)}）？删除后无法恢复。`
                         : local.kind === 'deleteAll'
                           ? `确认删除 ${plugin.name} 的全部 ${(plugin.backups || []).length} 份备份？删除后无法回滚。`
-                          : `确认把 ${plugin.name} 更新到 ${local.versionLabel || `v${plugin.version}`}？${local.recommended ? '（推荐版本）' : ''}当前目录会先备份。${local.incompatible ? '⚠ 该版本与当前环境不兼容，更新会被拒绝。' : ''}${local.force && !local.version ? '该源无法比较版本，将强制替换为上游最新内容。' : ''}`,
+                          : local.kind === 'deps'
+                            ? `确认在 ${plugin.name} 的插件目录内运行 npm install，为它补装运行时依赖？会写入该目录的 node_modules，可能需要几分钟。`
+                            : `确认把 ${plugin.name} 更新到 ${local.versionLabel || `v${plugin.version}`}？${local.recommended ? '（推荐版本）' : ''}当前目录会先备份。${local.incompatible ? '⚠ 该版本与当前环境不兼容，更新会被拒绝。' : ''}${local.force && !local.version ? '该源无法比较版本，将强制替换为上游最新内容。' : ''}`,
                   ),
                   h(
                     'button',
@@ -1048,6 +1147,7 @@ window.__ModuleLoader__.load({
                         if (local.kind === 'rollback') runRollback(plugin.name, local.backup);
                         else if (local.kind === 'deleteBackup') deleteBackup(plugin.name, local.backup, false);
                         else if (local.kind === 'deleteAll') deleteBackup(plugin.name, null, true);
+                        else if (local.kind === 'deps') installDeps(plugin.name);
                         else
                           runUpdate({
                             names: [plugin.name],
@@ -1061,7 +1161,9 @@ window.__ModuleLoader__.load({
                       ? '确认回滚'
                       : local.kind === 'deleteBackup' || local.kind === 'deleteAll'
                         ? '确认删除'
-                        : '确认更新',
+                        : local.kind === 'deps'
+                          ? '确认补装'
+                          : '确认更新',
                   ),
                   h('button', { type: 'button', style: S.button, onClick: () => setPending(null) }, '取消'),
                 )

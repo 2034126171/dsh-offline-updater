@@ -77,6 +77,15 @@ DSH 自带 Plugin Manager 的更新路径只覆盖“登记在 registry / Git �
 - 删除备份只允许删除该插件目录下、名字以 `.offline-updater-backup-` 开头的目录；指向其它路径的请求会被拒绝。
 - 备份目录已消失时，`history.json` 里对应的记录会在下次读取列表时自动清掉。
 
+## 运行时依赖健康检查与补装
+
+离线安装或 `link:` 到共享目录的插件，代码在磁盘上、也在 profile 里启用了，却可能一启动就不运行：入口文件 `import` 的普通 `dependencies` 一个都没装。Node 从包的**真实路径**逐级向上找 `node_modules`，共享目录的真实路径与某个 profile 的 `node_modules` 不在同一条解析链上，所以这不是“放错目录”而是“缺依赖”——换多少版源码都补不上。
+
+- **探测**（`lib/deps.js`）：对 `dependencies` 与 `optionalDependencies` 逐项按 Node 的解析顺序（插件目录 → 各祖先目录的 `node_modules` → `NODE_PATH`）查找包并读取其 `package.json`；对 semver 范围校验已装版本，`file:` / `link:` / `workspace:` / Git URL / dist-tag 只校验存在性。只读文件，不 import 插件、不执行插件代码。
+- **展示**：`/offline-updater/state` 每个插件的 `dependencies` 字段为 `{ checked, ok, missing[], mismatch[], optionalMissing[], peersMissing[] }`。只对**没有在运行**的插件告警——已经跑起来的插件即使声明里有解析不到的条目，也说明它们并不在运行时被需要（通常已打进构建产物），不误报。`check` 结果同样带上该字段。
+- **补装**：`POST /offline-updater/deps` 或工具 `plugin_updates` 的 `deps` 动作（都需 `confirm: true`）。Host 在该插件真实目录内运行 `npm install --omit=dev --no-audit --no-fund --no-package-lock --legacy-peer-deps`，装进 `<插件目录>/node_modules`；peer 依赖视为宿主提供，不自动安装，也不会在私有的 `@deepseek-ai/*` peer 上失败。随后重新探测、尝试就地重载并返回结果；仍有缺失时如实返回 `ok: false` 及剩余项。
+- **限制**：属于 pnpm 存储（路径含 `.pnpm`）的插件拒绝在目录内补装，请用包管理器；安装脚本按 npm 默认行为会运行，装的是该插件自己声明的依赖。
+
 ## 源码包保护
 
 GitHub 的源码 tarball 只有源码，没有 `lib/` 之类的构建产物。把这种包换到一个已构建的插件上，会让 `main` / `exports` 指向不存在的文件，插件下次加载就会失败。
@@ -90,11 +99,12 @@ GitHub 的源码 tarball 只有源码，没有 `lib/` 之类的构建产物。�
 
 工具名 `plugin_updates`，动作：
 
-- `list`：读取插件清单与更新源。
+- `list`：读取插件清单与更新源，并附带运行状态与运行时依赖缺失提示。
 - `check` + `names`：检查指定插件；不带 `names` 检查全部。
 - `update` + `names` / `all` + `confirm: true`：执行替换。
 - `rollback` + `name` + `confirm: true`：回滚。
 - `source` + `name` + `source`：设置更新源，空字符串恢复自动。
+- `deps` + `name` + `confirm: true`：在该插件目录内补装缺失或版本不符的运行时依赖，随后重新探测并尝试重载。
 
 更新类动作必须显式传 `confirm: true`，避免误替换。
 
@@ -103,7 +113,7 @@ GitHub 的源码 tarball 只有源码，没有 `lib/` 之类的构建产物。�
 - 压缩包必须在包根目录包含 `package.json`，且 `name` 与已安装插件一致。
 - 必须带 `dsh` 字段或 `cordis.patch.yml`，否则视为非 DSH 插件并拒绝。
 - 解包时拒绝绝对路径和 `..` 穿越；解压后大小上限 256 MB，下载上限 80 MB。
-- 不修改 profile 的 `package.json` 或 `pnpm-lock.yaml`，只替换插件目录。若插件依赖发生变化，建议之后用 DSH 的插件管理重新安装一次。
+- 不修改 profile 的 `package.json` 或 `pnpm-lock.yaml`，只替换插件目录。若插件依赖发生变化，用卡片上的“补装依赖”或 `plugin_updates` 的 `deps` 动作补装，或之后用 DSH 的插件管理重新安装一次。注意更新会整体替换目录：原先装在插件目录内的 `node_modules` 会随旧目录进入备份，更新后需重新补装（探测会立刻重新提示缺失）。
 - 备份目录位于目标目录同级，命名为 `.offline-updater-backup-<包名>-<时间>`，最多保留 3 份；扫描插件时会忽略这些点目录。
 - 由 pnpm 管理（路径含 `.pnpm`）或位于 `app.asar` 的插件不会被替换。
 
