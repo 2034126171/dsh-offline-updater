@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.1
+
+修复备份归属判断的前缀误匹配：`dsh-plugin` 会错误地显示并操作 `dsh-plugin-wallpaper-engine` 的备份。
+
+### 修复
+
+- **备份归属**：备份目录名是 `.offline-updater-backup-<safeName>-<ISO时间戳>`，此前只用 `startsWith(前缀)` 判断归属。`dsh-plugin` 的前缀 `.offline-updater-backup-dsh-plugin-` 恰好也是 `dsh-plugin-wallpaper-engine` 备份目录名的开头，于是 `dsh-plugin`（真实目录 `profiles\node_modules\dsh-plugin-hub`）显示“保留 1 份备份”，而共享目录里根本没有它的备份。现在要求前缀之后的剩余部分必须严格匹配时间戳格式 `YYYY-MM-DDTHH-MM-SS-mmmZ`（`isBackupOf`），并在备份列表、自动清理（`pruneBackups`）、删除备份三处统一使用。
+- **连带风险**：同一误判还会让 `dsh-plugin` 的“回滚”把 `dsh-plugin-wallpaper-engine` 的备份换进 `dsh-plugin-hub`，或让“删除全部备份”删掉别的插件的备份。已一并修复并加测试：`dsh-plugin` 现在显示 0 份备份，对它回滚/删备份会被拒绝且不触碰任何目录；`dsh-plugin-wallpaper-engine` 仍正确显示并管理自己的 1 份备份（1.4.2 → 1.5.4）。
+
 ## 1.5.0
 
 排查"在共享目录里的插件怎么都不运行"后新增：**依赖健康检查 + 一键补装依赖**。

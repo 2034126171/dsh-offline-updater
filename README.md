@@ -2,7 +2,7 @@
 
 给 DeepSeek Harness 用的离线插件更新器。它扫描当前 profile 与本插件所在 `node_modules` 里的 DSH 插件，检查 npm / GitHub 上是否有新版本，并把新版本下载、解包、备份后替换到原目录。
 
-仓库：<https://github.com/2034126171/dsh-offline-updater>　当前版本 **1.5.0**（见 [CHANGELOG.md](./CHANGELOG.md)）。
+仓库：<https://github.com/2034126171/dsh-offline-updater>　当前版本 **1.5.1**（见 [CHANGELOG.md](./CHANGELOG.md)）。
 
 > 这是本地 / Git 安装用的插件包，`private` 为 `true`，不会发布到 npm。
 

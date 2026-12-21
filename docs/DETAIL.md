@@ -71,7 +71,7 @@ DSH 自带 Plugin Manager 的更新路径只覆盖“登记在 registry / Git �
 
 ## 备份与恢复
 
-- 每次更新把旧目录改名为 `.offline-updater-backup-<包名>-<时间戳>`，与插件目录同级，最多保留 3 份。
+- 每次更新把旧目录改名为 `.offline-updater-backup-<包名>-<时间戳>`，与插件目录同级，最多保留 3 份。归属判断要求前缀之后的剩余部分严格等于 `YYYY-MM-DDTHH-MM-SS-mmmZ` 时间戳，因此 `dsh-plugin` 不会把 `dsh-plugin-wallpaper-engine` 的备份认成自己的。
 - 备份的版本号优先取更新记录，其次读该备份自己的 `package.json`；因此即使更新记录被清理，仍能识别旧备份。
 - 回滚会先删掉当前目录，再把备份换回原位，并按同样的方式重新加载插件。
 - 删除备份只允许删除该插件目录下、名字以 `.offline-updater-backup-` 开头的目录；指向其它路径的请求会被拒绝。
