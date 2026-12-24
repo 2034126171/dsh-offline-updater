@@ -88,6 +88,7 @@ window.__ModuleLoader__.load({
       },
       note: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: 1.6 },
       error: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12, lineHeight: 1.6 },
+      warn: { color: 'var(--dsw-alias-state-warning-primary, #b7791f)', fontSize: 12, lineHeight: 1.6 },
       success: { color: 'var(--dsw-alias-state-success-primary)', fontSize: 12, lineHeight: 1.6 },
       input: {
         font: 'inherit',
@@ -305,6 +306,105 @@ window.__ModuleLoader__.load({
         parts.push(`版本不符 ${issues.mismatch.length} 个（${shown}${issues.mismatch.length > 3 ? ' 等' : ''}）`);
       }
       return parts.join('；');
+    }
+
+    /**
+     * How the Host entry uses a declared dependency, as classified by the
+     * server's static scan (`lib/usage.js`):
+     *   startup — statically imported from the entry or a module it loads at
+     *             startup; missing it can stop the plugin from loading;
+     *   lazy    — only reached through dynamic `import()` / nested `require()`;
+     *             missing it breaks that feature, not startup;
+     *   unused  — not referenced by the reachable Host code (bundled output or
+     *             client-only use); usually harmless;
+     *   unknown — the entry could not be analysed.
+     */
+    const DEP_USAGE_ORDER = ['startup', 'lazy', 'unused', 'unknown'];
+
+    function dependencyGroups(probe) {
+      const groups = {
+        startup: { missing: [], mismatch: [] },
+        lazy: { missing: [], mismatch: [] },
+        unused: { missing: [], mismatch: [] },
+        unknown: { missing: [], mismatch: [] },
+      };
+      for (const item of probe?.missing || []) {
+        const key = groups[item?.usage] ? item.usage : 'unknown';
+        groups[key].missing.push(item);
+      }
+      for (const item of probe?.mismatch || []) {
+        const key = groups[item?.usage] ? item.usage : 'unknown';
+        groups[key].mismatch.push(item);
+      }
+      return groups;
+    }
+
+    function dependencyGroupText(group) {
+      const parts = [];
+      if (group.missing.length) {
+        const names = group.missing.slice(0, 5).map((item) => item.name).join('、');
+        parts.push(`缺少 ${group.missing.length} 个（${names}${group.missing.length > 5 ? ' 等' : ''}）`);
+      }
+      if (group.mismatch.length) {
+        const shown = group.mismatch
+          .slice(0, 3)
+          .map((item) => `${item.name} 要 ${item.range}，装的是 ${item.installed}`)
+          .join('；');
+        parts.push(`版本不符 ${group.mismatch.length} 个（${shown}${group.mismatch.length > 3 ? ' 等' : ''}）`);
+      }
+      return parts.join('；');
+    }
+
+    /**
+     * Human lines for a plugin's unresolved declared dependencies, each with a
+     * tone. Wording depends on both usage and whether the plugin is running:
+     * a running plugin cannot be blocked at startup by a missing package, but
+     * an on-demand dependency it needs later is still worth mentioning.
+     */
+    function dependencyLines(plugin) {
+      const probe = plugin?.dependencies;
+      if (!dependencyIssues(probe)) return [];
+      const groups = dependencyGroups(probe);
+      const running = plugin.runtime?.status === 'running';
+      const lines = [];
+      for (const key of DEP_USAGE_ORDER) {
+        const group = groups[key];
+        const total = group.missing.length + group.mismatch.length;
+        if (!total) continue;
+        const text = dependencyGroupText(group);
+        if (key === 'startup') {
+          if (running) {
+            lines.push({
+              tone: 'note',
+              text: `已运行，但入口静态引用的依赖未解析：${text}。引用可能已被打包进产物；更新版本不会补上它们。`,
+            });
+          } else {
+            lines.push({
+              tone: 'error',
+              text: `启动必需依赖不完整：${text}。插件入口启动时会加载这些包，缺失或版本不符会导致加载失败；更新版本不会补上它们。`,
+            });
+          }
+        } else if (key === 'lazy') {
+          lines.push({
+            tone: 'warn',
+            text: running
+              ? `按需加载依赖未解析：${text}。插件已运行，启动不受影响；用到对应功能时会失败。`
+              : `按需加载依赖未解析：${text}。启动不受影响；用到对应功能时会失败。`,
+          });
+        } else if (key === 'unused') {
+          lines.push({
+            tone: 'note',
+            text: `声明但未在 Host 入口发现引用：${text}。可能已打包进产物或仅在客户端使用，通常不影响启动。`,
+          });
+        } else {
+          const note = probe.analysis?.note ? `（${probe.analysis.note}）` : '';
+          lines.push({
+            tone: 'note',
+            text: `无法判断这些未解析依赖是否影响启动：${text}${note}。`,
+          });
+        }
+      }
+      return lines;
     }
 
     function runtimeTone(status) {
@@ -987,28 +1087,32 @@ window.__ModuleLoader__.load({
                     : '磁盘上有这份插件，但当前 profile 没有启用它，DSH 并未加载。',
                 )
               : null,
-            plugin.runtime?.status !== 'running' && dependencyIssues(plugin.dependencies)
-              ? h(
+            (() => {
+              const lines = dependencyLines(plugin);
+              if (!lines.length) return null;
+              const issues = dependencyIssues(plugin.dependencies);
+              const toneStyle = (tone) => (tone === 'error' ? S.error : tone === 'warn' ? S.warn : S.note);
+              return h(
+                'div',
+                { style: { ...S.row, alignItems: 'flex-start' } },
+                h(
                   'div',
-                  { style: { ...S.row, alignItems: 'flex-start' } },
-                  h(
-                    'div',
-                    { style: { ...S.error, flex: 1, minWidth: 200 } },
-                    `运行时依赖不完整：${dependencyText(dependencyIssues(plugin.dependencies))}。插件会因找不到这些包而无法加载；更新版本不会补上它们。`,
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      style: { ...S.button, ...S.primary },
-                      disabled: working || plugin.managed,
-                      title: plugin.managed ? 'pnpm 管理的插件请用包管理器补装依赖' : '在该插件目录内运行 npm install',
-                      onClick: () => setPending({ kind: 'deps', name: plugin.name }),
-                    },
-                    `补装依赖（${dependencyIssues(plugin.dependencies).total}）`,
-                  ),
-                )
-              : null,
+                  { style: { flex: 1, minWidth: 200, display: 'flex', flexDirection: 'column', gap: 2 } },
+                  ...lines.map((line, index) => h('div', { key: index, style: toneStyle(line.tone) }, line.text)),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    style: { ...S.button, ...S.primary },
+                    disabled: working || plugin.managed,
+                    title: plugin.managed ? 'pnpm 管理的插件请用包管理器补装依赖' : '在该插件目录内运行 npm install，安装 package.json 声明的依赖',
+                    onClick: () => setPending({ kind: 'deps', name: plugin.name }),
+                  },
+                  `补装依赖（${issues.total}）`,
+                ),
+              );
+            })(),
             h('div', { style: S.mono }, plugin.path),
             check && !check.loading
               ? h(

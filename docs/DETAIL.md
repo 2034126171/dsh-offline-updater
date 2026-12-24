@@ -82,9 +82,16 @@ DSH 自带 Plugin Manager 的更新路径只覆盖“登记在 registry / Git �
 离线安装或 `link:` 到共享目录的插件，代码在磁盘上、也在 profile 里启用了，却可能一启动就不运行：入口文件 `import` 的普通 `dependencies` 一个都没装。Node 从包的**真实路径**逐级向上找 `node_modules`，共享目录的真实路径与某个 profile 的 `node_modules` 不在同一条解析链上，所以这不是“放错目录”而是“缺依赖”——换多少版源码都补不上。
 
 - **探测**（`lib/deps.js`）：对 `dependencies` 与 `optionalDependencies` 逐项按 Node 的解析顺序（插件目录 → 各祖先目录的 `node_modules` → `NODE_PATH`）查找包并读取其 `package.json`；对 semver 范围校验已装版本，`file:` / `link:` / `workspace:` / Git URL / dist-tag 只校验存在性。只读文件，不 import 插件、不执行插件代码。
-- **展示**：`/offline-updater/state` 每个插件的 `dependencies` 字段为 `{ checked, ok, missing[], mismatch[], optionalMissing[], peersMissing[] }`。只对**没有在运行**的插件告警——已经跑起来的插件即使声明里有解析不到的条目，也说明它们并不在运行时被需要（通常已打进构建产物），不误报。`check` 结果同样带上该字段。
+- **使用分析**（`lib/usage.js`）：只对未解析的声明项（`missing` + `mismatch`）做分析，避免给健康插件增加开销。从 `package.json` 的 Host 入口（`exports["."]` 的 `node`/`import`/`default`/`require` 条件，其次 `main`，最后 `index.js`）出发，广度优先遍历本地相对导入（`import`/`export … from`/`require`/动态 `import()`），用轻量词法分析跳过注释、字符串、模板字符串和正则字面量，再按包名归到声明项上：
+  - `startup`：从入口沿**静态**边可达的代码静态引用了该包（或入口/可达模块顶层的 `require()`）。入口求值时就会去加载，缺失或版本不符会阻塞加载。
+  - `lazy`：只在动态 `import()`（顶层 `await import()` 除外）、函数/块内的 `require()`、或箭头函数表达式体的 `require()` 里出现；静态导入的本地模块若只被动态边到达，它里面的静态引用也算 `lazy`。启动不需要，用到该功能时才加载。
+  - `unused`：可达的 Host 入口代码里没有发现对它的引用。通常已打进构建产物、仅用于客户端 bundle 或仅在运行时按字符串拼接加载，因此只是说明，不断言阻塞启动。
+  - `unknown`：找不到入口文件、入口或某文件读不了/超过 6 MB/文件数超过 600 导致分析不完整，无法判断；`analysis.note` 说明原因。
+
+  同一文件既被静态又被动态到达时按 `startup` 算。分析是启发式的静态判断：不精确解析条件分支里的顶层 `require()`，不解析计算出来的动态说明符，也不执行插件代码。
+- **展示**：`/offline-updater/state` 每个插件的 `dependencies` 字段为 `{ checked, ok, missing[], mismatch[], optionalMissing[], peersMissing[], analysis, groups }`；`missing[]` / `mismatch[]` 的每一项带 `usage`（`startup`/`lazy`/`unused`/`unknown`），`groups` 按四类分组，`analysis` 为 `{ entry, files, complete, note }`。卡片按类着色：未运行时 `startup` 红字（会阻塞加载）、`lazy` 琥珀色（功能会失败）、`unused`/`unknown` 灰色说明；已运行时 `startup` 降为灰色说明（能跑起来说明它并未真正阻塞，可能已被打包），`lazy` 仍保留琥珀色提示（用到对应功能时会失败）。任何有未解析项的插件都保留“补装依赖（N）”按钮，不再因为插件已运行就整段隐藏。`check` 结果同样带上该字段。
 - **补装**：`POST /offline-updater/deps` 或工具 `plugin_updates` 的 `deps` 动作（都需 `confirm: true`）。Host 在该插件真实目录内运行 `npm install --omit=dev --no-audit --no-fund --no-package-lock --legacy-peer-deps`，装进 `<插件目录>/node_modules`；peer 依赖视为宿主提供，不自动安装，也不会在私有的 `@deepseek-ai/*` peer 上失败。随后重新探测、尝试就地重载并返回结果；仍有缺失时如实返回 `ok: false` 及剩余项。
-- **限制**：属于 pnpm 存储（路径含 `.pnpm`）的插件拒绝在目录内补装，请用包管理器；安装脚本按 npm 默认行为会运行，装的是该插件自己声明的依赖。
+- **限制**：属于 pnpm 存储（路径含 `.pnpm`）的插件拒绝在目录内补装，请用包管理器；安装脚本按 npm 默认行为会运行，装的是该插件自己声明的依赖。使用分析是启发式的，不是完整的 JS/TS 解析器；`unused` 只表示“在 Host 入口可达代码中未发现引用”，不代表证明永远用不到。
 
 ## 源码包保护
 
@@ -99,7 +106,7 @@ GitHub 的源码 tarball 只有源码，没有 `lib/` 之类的构建产物。�
 
 工具名 `plugin_updates`，动作：
 
-- `list`：读取插件清单与更新源，并附带运行状态与运行时依赖缺失提示。
+- `list`：读取插件清单与更新源，并附带运行状态与按使用方式分类的依赖未解析提示（`dependencies.groups` / `missing[].usage`）。
 - `check` + `names`：检查指定插件；不带 `names` 检查全部。
 - `update` + `names` / `all` + `confirm: true`：执行替换。
 - `rollback` + `name` + `confirm: true`：回滚。

@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.6.0
+
+依赖告警按“Host 入口如何使用这个包”分类，不再把懒加载或已打包的声明依赖一律说成“会无法加载”。
+
+### 新增
+
+- **`lib/usage.js`**：对未解析的声明依赖做静态使用分析。从 `package.json` 的 Host 入口（`exports["."]` 条件、`main`、`index.js`）出发遍历本地模块图，轻量词法分析会跳过注释、字符串、模板字符串和正则字面量；只读文件、不执行插件代码。结果分四类：
+  - `startup`：从入口沿静态导入/顶层 `require()` 可达，入口求值即需要；缺失或版本不符会阻塞加载。
+  - `lazy`：只在动态 `import()`（顶层 `await import()` 除外）、块/函数内的 `require()`、箭头函数表达式体的 `require()` 中出现；启动不受影响，用到对应功能时才失败。仅经动态边到达的本地模块，其内部静态引用同样算 `lazy`；同一文件既静态又动态到达时按 `startup` 算。
+  - `unused`：可达 Host 代码中未发现引用，可能已打包进产物或仅在客户端使用；只是说明，不断言阻塞启动。
+  - `unknown`：入口找不到或分析不完整（文件读不了、超过 6 MB、超过 600 个文件），`analysis.note` 给出原因。
+- **探测结果扩展**（`lib/deps.js`）：`missing[]` / `mismatch[]` 每项带 `usage`，新增 `analysis: { entry, files, complete, note }` 与 `groups`（按四类分组）。只对未解析项运行分析，健康插件开销不变。`describeDependencies` 输出分类摘要，例如“启动必需：缺少 1 个（…）；按需加载：缺少 2 个（@napi-rs/canvas、pdf-parse）”。
+
+### 界面与工具
+
+- 卡片按类着色：未运行插件的 `startup` 用红字“启动必需依赖不完整…会导致加载失败”；`lazy` 用琥珀色“按需加载依赖未解析…启动不受影响；用到对应功能时会失败”；`unused`/`unknown` 用灰色说明。
+- **已运行插件不再整段隐藏**：`startup` 项降为灰色说明（能跑起来说明并未真正阻塞，可能已打包进产物），`lazy` 项仍以琥珀色提示；任何未解析项都保留“补装依赖（N）”按钮。`plugin_updates` 的 `list`/`check` 摘要同样按类输出，不再只对未运行插件显示。
+- 实测 `dsh-ai4scholar 0.8.9`：入口 `lib/index.js` 可达 46 个文件，`@napi-rs/canvas`、`pdf-parse` 判为“按需加载”（只在 `lib/pdf.js` 的 `await import()` 中加载）。`dsh-vision-router 3.6.2` 同时出现三类：启动必需（`@deepseek-ai/schemastery`、`zod`）、按需加载（`puppeteer-core`、`undici`）、未发现引用（`@visioncortex/vtracer`、`semver`）。
+- 文档：README、`docs/DETAIL.md`、工具描述同步更新。
+
 ## 1.5.1
 
 修复备份归属判断的前缀误匹配：`dsh-plugin` 会错误地显示并操作 `dsh-plugin-wallpaper-engine` 的备份。
