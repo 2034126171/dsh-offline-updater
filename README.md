@@ -2,7 +2,7 @@
 
 给 DeepSeek Harness 用的离线插件更新器。它扫描当前 profile 与本插件所在 `node_modules` 里的 DSH 插件，检查 npm / GitHub 上是否有新版本，并把新版本下载、解包、备份后替换到原目录。
 
-仓库：<https://github.com/2034126171/dsh-offline-updater>　当前版本 **1.6.1**（见 [CHANGELOG.md](./CHANGELOG.md)）。
+仓库：<https://github.com/2034126171/dsh-offline-updater>　当前版本 **1.7.0**（见 [CHANGELOG.md](./CHANGELOG.md)）。
 
 > 这是本地 / Git 安装用的插件包，`private` 为 `true`，不会发布到 npm。
 
@@ -21,7 +21,8 @@
 - **一键补装依赖**：红字提示旁有"补装依赖（N）"按钮，确认后在**该插件自己的目录**里运行 `npm install --omit=dev --no-package-lock --legacy-peer-deps`，把依赖装进 `<插件目录>/node_modules`（无论插件被放在哪个共享目录，Node 都一定会先看这里）；peer 依赖视为宿主提供，不会去装。装完自动重新探测、重新加载该插件并报告结果。工具里对应 `plugin_updates` 的 `deps` 动作。
 - **状态统计可点开**：工具栏的 `● 运行中` / `✕ 加载失败` / `○ 未运行` 变成按钮，点任意一个就只列出属于该状态的插件（同时显示完整名单），再点一次或点“显示全部”恢复。
 - **可选版本与推荐**：检查某个插件后列出所有比已装版本新的版本，每行标明与当前 DSH / Node 的兼容性、是否预发布、是否废弃、是否带 DSH bundle；并给出一个推荐版本（不兼容、已废弃、源码包或非 bundle 的版本不会被推荐）。选好版本再更新，会在请求里指定该版本。
-- **侧边栏入口开关**：页面工具栏里有“在侧边栏显示入口”勾选框。开启后左侧边栏多一个图标，点一下直接进入本页面，不必先打开插件页再切标签；偏好会写入数据目录的 `settings.json`，重启后仍生效。
+- **入口开关（侧边栏 + 插件页标签）**：页面工具栏里有两个勾选框——“在侧边栏显示入口”和“在插件页显示标签”。前者控制左侧边栏的“离线更新”图标，后者控制插件页顶部标签栏里的“离线更新”标签；取消勾选会立即移除对应入口，偏好写入数据目录的 `settings.json`（`sidebarEntry` / `tabEntry`），重启后仍生效。主面板入口始终保留，所以隐藏入口不会把页面弄丢：仍可从另一个入口或插件详情页的“打开离线更新”按钮进入。
+- **插件详情页直达按钮**：在插件页点开“离线插件更新”的详情（配置）页，标题栏“卸载”旁边新增“打开离线更新”按钮，点击即在主区域打开本页面（依赖 DSH 的 `plugins.detail.actions` 槽位与可选 `layout` 服务；旧版 DSH 没有该槽位时自动省略按钮，其它入口不受影响）。
 - **就地确认**：点某个插件的“更新”或“回滚”时，确认条直接出现在该插件卡片内，不需要滚回页面顶部；页面顶部的确认只用于“全部更新”。确认条在点击确认的瞬间就收起，不会和进度条并存。
 - **实时进度**：更新过程中按钮内显示百分比进度填充，卡片内显示当前步骤（准备 / 下载 / 解压 / 校验 / 替换 / 完成）、正在处理的插件和步骤百分比，并随 Host 轮询刷新。
 - **完成后自动刷新并重新加载**：更新或回滚结束后自动重新拉取插件列表；Host 通过 Plugin Manager 关→开该 bundle，让新代码立刻生效，卡片内会说明“已重新加载”或“需要重启 DSH”。
@@ -68,7 +69,7 @@ GitHub API 未认证时限速 60 次/小时。可在插件配置里设置 `githu
 
 `roots` 会追加到默认扫描位置：profile 的 `node_modules`、`$DSH_HOME/profiles/<每个 profile>/node_modules`、`$DSH_HOME/profiles/node_modules`、`$DSH_HOME/node_modules`、本插件所在 `node_modules`。`dataDir` 默认：设置了 `DSH_PROFILE_DIR` 时为 `<DSH_PROFILE_DIR>/.dsh-offline-updater`，否则为 `<DSH_HOME>/offline-updater`。
 
-数据目录里会保存 `sources.json`（手动指定的更新源）、`history.json`（可回滚的备份）和 `settings.json`（侧边栏入口开关）。
+数据目录里会保存 `sources.json`（手动指定的更新源）、`history.json`（可回滚的备份）和 `settings.json`（侧边栏入口与插件页标签开关）。
 
 ## Host 路由
 
@@ -76,7 +77,7 @@ GitHub API 未认证时限速 60 次/小时。可在插件配置里设置 `githu
 | --- | --- | --- |
 | GET | `/offline-updater/state` | 插件列表、每份备份、数据目录、当前进度、界面设置 |
 | GET | `/offline-updater/progress` | 当前更新/回滚的步骤进度（供页面轮询） |
-| GET/POST | `/offline-updater/settings` | 读取或保存界面设置（`sidebarEntry`） |
+| GET/POST | `/offline-updater/settings` | 读取或保存界面设置（`sidebarEntry`、`tabEntry`，均为布尔值） |
 | POST | `/offline-updater/check` | 检查更新 |
 | POST | `/offline-updater/update` | 下载并替换，随后重新加载该 bundle |
 | POST | `/offline-updater/rollback` | 回滚到指定或最近的备份，并重新加载 |

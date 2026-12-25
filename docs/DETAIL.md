@@ -67,7 +67,9 @@ DSH 自带 Plugin Manager 的更新路径只覆盖“登记在 registry / Git �
 
 更新或回滚进行中，按钮内会显示百分比填充，卡片内显示当前步骤（准备 / 下载 / 解压 / 校验 / 替换 / 完成）与进度条。结束后页面会自动重新拉取插件列表，并在卡片内保留该插件的结果。
 
-工具栏的“在侧边栏显示入口”勾选框会把“离线更新”固定到左侧边栏，点图标直接进入本页面；开关保存到数据目录的 `settings.json`，重启后保持。
+工具栏有两个入口勾选框：“在侧边栏显示入口”控制左侧边栏的“离线更新”图标；“在插件页显示标签”控制插件页顶部标签栏里的“离线更新”标签（`plugins.tab` 槽位）。取消勾选会立即注销对应槽位，偏好保存到数据目录的 `settings.json` 的 `sidebarEntry` / `tabEntry`，重启后保持；默认都为开启。主面板（`main` 槽位）始终保留，因此隐藏入口后仍可从另一个入口或插件详情页按钮进入，不会把当前页面弄丢。
+
+插件详情（配置）页的标题栏有“卸载”等操作，旁边通过 `plugins.detail.actions` 槽位显示本插件的“打开离线更新”按钮：只在当前查看的是 `dsh-offline-updater` 时渲染，点击调用 `layout.selectPanel('dsh-offline-updater')` 在主区域打开同一页面。`layout` 是可选服务，旧版 DSH 缺少该服务或槽位时按钮自动省略。
 
 ## 备份与恢复
 
@@ -134,5 +136,5 @@ GitHub 的源码 tarball 只有源码，没有 `lib/` 之类的构建产物。�
 - npm 源只接受“registry 上存在与本地相同版本号”的包，避免把撞名的另一个项目装进来。
 - GitHub 未认证 API 限速 60 次/小时；可配置 token。
 - 只能识别 profile 的 `node_modules`、每个 profile 自己的 `node_modules`、`$DSH_HOME/profiles/node_modules`、`$DSH_HOME/node_modules`、本插件所在 `node_modules` 及 `roots` 配置中列出的目录。
-- 侧边栏入口的开关状态由页面写入 Host 的 `settings.json`；若写入失败，开关只对当前页面有效。
+- 侧边栏入口与插件页标签的开关状态由页面写入 Host 的 `settings.json`；若写入失败，开关只对当前页面有效。
 - “重新加载”走 Plugin Manager：先按 bundle 名切换，bundle 不适用时回退到该插件的 Loader entry id。DSH 未加载的包无法重载，会直接说明。

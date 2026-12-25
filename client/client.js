@@ -9,11 +9,21 @@ window.__ModuleLoader__.load({
     const API = '/offline-updater';
     const STEP_TOTAL = 6;
 
-    // Settings changes made inside the page reach `apply` through this listener set, so the
-    // sidebar entry can appear or disappear without a page reload.
+    // Settings changes made inside the page reach `apply` through these listener sets, so the
+    // sidebar and plugin-tab entries can appear or disappear without a page reload.
     const prefListeners = new Set();
     function emitSidebarPreference(enabled) {
       for (const listener of prefListeners) {
+        try {
+          listener(enabled === true);
+        } catch {
+          /* a stale listener must not break the page */
+        }
+      }
+    }
+    const tabPrefListeners = new Set();
+    function emitTabPreference(enabled) {
+      for (const listener of tabPrefListeners) {
         try {
           listener(enabled === true);
         } catch {
@@ -613,6 +623,27 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * Action shown in the plugin detail ("配置") page, next to 卸载. The slot
+     * passes the plugin `subject` being viewed; only render for our package.
+     * `onOpen` comes from the Host `layout` service and selects our main panel.
+     */
+    function OpenUpdaterAction({ subject, packageName, onOpen }) {
+      if (subject?.kind !== 'bundle' && subject?.kind !== 'row') return null;
+      if (subject.pkg?.name !== packageName) return null;
+      if (subject.kind === 'row' && subject.row?.moduleName !== packageName) return null;
+      return h(
+        'button',
+        {
+          type: 'button',
+          style: { ...S.button, height: 28 },
+          title: '在主区域打开离线更新页面',
+          onClick: onOpen,
+        },
+        '打开离线更新',
+      );
+    }
+
     function Tab({ standalone }) {
       const [state, setState] = useState(null);
       const [error, setError] = useState('');
@@ -624,6 +655,7 @@ window.__ModuleLoader__.load({
       const [pending, setPending] = useState(null);
       const [progress, setProgress] = useState(null);
       const [sidebarOn, setSidebarOn] = useState(true);
+      const [tabOn, setTabOn] = useState(true);
       const [outcomes, setOutcomes] = useState({});
       const [expanded, setExpanded] = useState({});
       /** Which group headers are open; a group with no entry here starts open. */
@@ -662,6 +694,9 @@ window.__ModuleLoader__.load({
         setState(data);
         if (data && data.settings && typeof data.settings.sidebarEntry === 'boolean') {
           setSidebarOn(data.settings.sidebarEntry);
+        }
+        if (data && data.settings && typeof data.settings.tabEntry === 'boolean') {
+          setTabOn(data.settings.tabEntry);
         }
         if (data && data.progress) setProgress(data.progress);
         if (data && data.busy === false && data.progress && data.progress.active === false) setWorking(false);
@@ -974,6 +1009,22 @@ window.__ModuleLoader__.load({
           // The switch still works for this page load; only persistence needs the Host half.
           setFlash(
             `${next ? '已在侧边栏显示「离线更新」入口。' : '已隐藏侧边栏入口。'}（当前页面生效；未能写入设置：${failure.message}）`,
+          );
+        }
+      };
+
+      const toggleTab = async () => {
+        const next = !tabOn;
+        setTabOn(next);
+        emitTabPreference(next);
+        setError('');
+        try {
+          await request('/settings', { method: 'POST', body: JSON.stringify({ tabEntry: next }) });
+          setFlash(next ? '已在插件页顶部显示「离线更新」标签。' : '已隐藏插件页顶部的「离线更新」标签。');
+        } catch (failure) {
+          // The switch still works for this page load; only persistence needs the Host half.
+          setFlash(
+            `${next ? '已在插件页顶部显示「离线更新」标签。' : '已隐藏插件页顶部的「离线更新」标签。'}（当前页面生效；未能写入设置：${failure.message}）`,
           );
         }
       };
@@ -1427,6 +1478,17 @@ window.__ModuleLoader__.load({
             }),
             '在侧边栏显示入口',
           ),
+          h(
+            'label',
+            { style: S.label, title: '开启后，插件页顶部会多一个「离线更新」标签，点开即可进入本页面。关闭后仍可从侧边栏入口或插件详情页的「打开离线更新」按钮进入。' },
+            h('input', {
+              type: 'checkbox',
+              checked: tabOn,
+              disabled: working,
+              onChange: toggleTab,
+            }),
+            '在插件页显示标签',
+          ),
           state?.dataDir ? h('span', { style: S.mono }, `数据目录：${state.dataDir}`) : null,
         ),
         state && groups.length > 1
@@ -1602,6 +1664,7 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         const disposers = [];
         let iconDispose = null;
+        let tabDispose = null;
 
         // Only the sidebar icon follows the preference. The main-panel entry stays registered, so
         // hiding the icon can never pull the page out from under someone standing on it.
@@ -1625,29 +1688,81 @@ window.__ModuleLoader__.load({
           }
         };
 
+        // The plugin-page tab follows its own preference. The main panel stays registered,
+        // so the page remains reachable through the sidebar and the plugin detail action.
+        const setTabEntry = (enabled) => {
+          if (enabled && !tabDispose) {
+            tabDispose = ctx.slots.inject('plugins.tab', () =>
+              ctx.slots.register({ name: 'plugins.tab', id: ID, order: 5, label: () => '离线更新' }, Tab),
+            );
+            return;
+          }
+          if (!enabled && tabDispose) {
+            try {
+              tabDispose();
+            } catch {
+              /* ignore */
+            }
+            tabDispose = null;
+          }
+        };
+
         prefListeners.add(setSidebarEntry);
         disposers.push(() => prefListeners.delete(setSidebarEntry));
+        tabPrefListeners.add(setTabEntry);
+        disposers.push(() => tabPrefListeners.delete(setTabEntry));
 
         disposers.push(
           ctx.slots.inject('main', () =>
             ctx.slots.register({ name: 'main', key: ID }, () => h(Tab, { standalone: true })),
           ),
         );
-        disposers.push(
-          ctx.slots.inject('plugins.tab', () =>
-            ctx.slots.register({ name: 'plugins.tab', id: ID, order: 5, label: () => '离线更新' }, Tab),
-          ),
-        );
 
-        // Show the sidebar entry by default; the stored preference can hide it. If the Host half
-        // predates the settings route (before a restart), the entry still appears.
+        // Plugin detail ("配置") page action: opens the same main panel. `layout` is an
+        // optional service; older DSH builds without it simply get no detail button.
+        if (typeof ctx.inject === 'function') {
+          const stopDetail = ctx.inject(['layout'], (pageCtx) => {
+            const stopActions = pageCtx.slots.inject('plugins.detail.actions', () =>
+              pageCtx.slots.register(
+                {
+                  name: 'plugins.detail.actions',
+                  id: `${ID}-open`,
+                  order: 20,
+                  inject: () => ({
+                    packageName: ID,
+                    onOpen: () => pageCtx.layout.selectPanel(ID),
+                  }),
+                },
+                OpenUpdaterAction,
+              ),
+            );
+            return () => {
+              try {
+                stopActions();
+              } catch {
+                /* ignore */
+              }
+            };
+          });
+          if (typeof stopDetail === 'function') disposers.push(stopDetail);
+        }
+
+        // Show both entries by default; stored preferences can hide them. If the Host half
+        // predates the settings route (before a restart), the entries still appear.
         fetch(`${API}/settings`)
           .then((response) => response.json())
-          .then((data) => setSidebarEntry(data?.settings?.sidebarEntry !== false))
-          .catch(() => setSidebarEntry(true));
+          .then((data) => {
+            setSidebarEntry(data?.settings?.sidebarEntry !== false);
+            setTabEntry(data?.settings?.tabEntry !== false);
+          })
+          .catch(() => {
+            setSidebarEntry(true);
+            setTabEntry(true);
+          });
 
         return () => {
           setSidebarEntry(false);
+          setTabEntry(false);
           for (const dispose of disposers.reverse()) {
             try {
               dispose?.();

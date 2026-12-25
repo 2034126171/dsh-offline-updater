@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.7.0
+
+插件详情（配置）页增加“打开离线更新”直达按钮，并在页面里增加控制插件页顶部标签入口的勾选框。
+
+### 新增
+
+- **插件详情页按钮**：通过 `plugins.detail.actions` 槽位注册 `OpenUpdaterAction`，只在查看 `dsh-offline-updater` 的详情页时渲染（按 slot 传入的 `subject.kind` / `subject.pkg.name` / `subject.row.moduleName` 判断，其它插件不显示）。点击调用 `layout.selectPanel('dsh-offline-updater')`，在主区域打开同一页面。`layout` 为可选服务，经 `ctx.inject(['layout'], …)` 注册；旧版 DSH 缺少该服务或槽位时自动省略按钮，其它入口不受影响。
+- **插件页标签开关**：工具栏新增勾选框“在插件页显示标签”，与“在侧边栏显示入口”并列。偏好 `tabEntry` 默认 `true`，写入 `settings.json`；取消勾选立即注销 `plugins.tab` 槽位，勾选立即重新注册，无需刷新页面。`sidebarEntry` 与 `tabEntry` 相互独立，写设置时保留另一个的值，非布尔输入被忽略。
+- 主面板（`main` 槽位）始终注册，隐藏侧边栏或顶部标签都不会让页面失去所有入口：仍可从另一个入口或插件详情页的“打开离线更新”按钮进入。
+- `/offline-updater/settings` 的 GET/POST 与 `readSettings` / `writeSettings` 支持 `tabEntry`；`/offline-updater/state` 的 `settings` 同步返回。
+
+### 验证
+
+- Host 设置读写测试：默认 `{ sidebarEntry: true, tabEntry: true }`；写 `tabEntry: false` 只改这一项；再写 `sidebarEntry: false` 保留 `tabEntry`；非布尔 `tabEntry: 'yes'` 被忽略；写回 `true` 正常。
+- 客户端桩测试：默认设置下注册 `main`、`sidebar.panellist`、`plugins.tab` 与 `plugins.detail.actions`；详情页动作只对 `dsh-offline-updater` 的 bundle/row 渲染，点击后 `layout.selectPanel('dsh-offline-updater')` 被调用；`sidebarEntry=false` / `tabEntry=false` 时不注册对应入口但保留主面板和详情页按钮；没有 `ctx.inject` 的旧环境不报错。
+- 真实页面（刷新客户端后）：插件详情页出现“打开离线更新”按钮并成功打开主面板；工具栏出现“在插件页显示标签”复选框，取消勾选后插件页顶部标签立即消失、侧边栏入口仍在，重新勾选后标签恢复。
+
 ## 1.6.1
 
 修复依赖探测漏掉 DSH Host 自带模块、把宿主已提供的包误报为“缺少”的问题，并把“缺失”和“版本不符”的措辞分开。
