@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.6.1
+
+修复依赖探测漏掉 DSH Host 自带模块、把宿主已提供的包误报为“缺少”的问题，并把“缺失”和“版本不符”的措辞分开。
+
+### 修复
+
+- **解析链补上 Host 自带模块**（`lib/deps.js`）：此前只查插件真实目录逐级向上的 `node_modules` 和 `NODE_PATH`，没有算 DSH Host 在运行时提供给插件的包（Electron `resources/app.asar/dsh/node_modules` 里的 `undici`、`zod`、`ajv`、`yaml`、`js-yaml`、`commander`、`semver`、`@deepseek-ai/schemastery` 等）。新增 `hostModuleRoots()`：由 `process.resourcesPath` / `process.execPath` 推导 `app.asar`、`app.asar.unpacked`、`app` 下的 `dsh/node_modules`，再用 `import.meta.resolve` 对 `@deepseek-ai/schemastery` / `undici` 反查兜底；`DSH_HOST_NODE_MODULES` 可用于测试或非 Electron 安装。Host 目录排在插件自身解析链和 `NODE_PATH` 之后。
+- **实测效果**：`dsh-image-gen 0.13.0` 不再报“缺少 undici”，而是如实报**版本不符**：声明 `undici: 8.13.1`（精确版本），DSH 自带 `undici 8.12.4`，实际解析到 8.12.4。它仍能运行，说明 8.12.4 对当前用到的 API 足够兼容，但确实比声明的版本旧一个补丁，存在依赖宿主版本的兼容风险。`dsh-ego-browser`、`dsh-prompt-enhance`、`dsh-vision-router` 缺失的 `@deepseek-ai/schemastery` 由 Host 3.20.1 满足；`dsh-vision-router` 的 `zod ^4.6.6` 由 Host 4.6.6 满足；`dshmarket` 的 `js-yaml ^4.3.2` 由 Host 4.3.3 满足；`dsh-skin-market` 的 `ajv ^8.17.1`、`yaml ^2.8.1` 由 Host 8.20.0 / 2.9.1 满足。
+
+### 界面
+
+- 未运行插件：启动必需的**缺失**用红字“启动必需依赖缺失…缺失会导致加载失败”；启动必需的**版本不符**用琥珀色“启动必需依赖版本不符…可能导致加载失败或运行异常”；按需加载用琥珀色“按需加载依赖不完整…启动不受影响；用到对应功能时可能失败”。
+- 已运行插件：启动必需的**缺失**降为灰色说明；启动必需的**版本不符**保留琥珀色“已运行，但入口静态引用的依赖版本与声明不符…当前可能仍可工作，但存在兼容风险”；按需加载仍为琥珀色。
+- 版本不符的显示从“装的是 x”改为“解析到 x”，因为实际来源可能是 Host 自带模块而不是插件目录里的安装。`describeDependencies` 同步。
+
 ## 1.6.0
 
 依赖告警按“Host 入口如何使用这个包”分类，不再把懒加载或已打包的声明依赖一律说成“会无法加载”。

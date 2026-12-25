@@ -348,7 +348,7 @@ window.__ModuleLoader__.load({
       if (group.mismatch.length) {
         const shown = group.mismatch
           .slice(0, 3)
-          .map((item) => `${item.name} 要 ${item.range}，装的是 ${item.installed}`)
+          .map((item) => `${item.name} 要 ${item.range}，解析到 ${item.installed}`)
           .join('；');
         parts.push(`版本不符 ${group.mismatch.length} 个（${shown}${group.mismatch.length > 3 ? ' 等' : ''}）`);
       }
@@ -371,32 +371,55 @@ window.__ModuleLoader__.load({
         const group = groups[key];
         const total = group.missing.length + group.mismatch.length;
         if (!total) continue;
-        const text = dependencyGroupText(group);
         if (key === 'startup') {
-          if (running) {
-            lines.push({
-              tone: 'note',
-              text: `已运行，但入口静态引用的依赖未解析：${text}。引用可能已被打包进产物；更新版本不会补上它们。`,
-            });
-          } else {
-            lines.push({
-              tone: 'error',
-              text: `启动必需依赖不完整：${text}。插件入口启动时会加载这些包，缺失或版本不符会导致加载失败；更新版本不会补上它们。`,
-            });
+          if (group.missing.length) {
+            const missingText = dependencyGroupText({ missing: group.missing, mismatch: [] });
+            if (running) {
+              lines.push({
+                tone: 'note',
+                text: `已运行，但入口静态引用的依赖缺失：${missingText}。可能已打包进产物或由 DSH 运行时提供；更新版本不会补上它们。`,
+              });
+            } else {
+              lines.push({
+                tone: 'error',
+                text: `启动必需依赖缺失：${missingText}。插件入口启动时会加载这些包，缺失会导致加载失败；更新版本不会补上它们。`,
+              });
+            }
+          }
+          if (group.mismatch.length) {
+            const mismatchText =
+              group.mismatch
+                .slice(0, 3)
+                .map((item) => `${item.name} 要 ${item.range}，解析到 ${item.installed}`)
+                .join('；') + (group.mismatch.length > 3 ? ` 等 ${group.mismatch.length} 个` : '');
+            if (running) {
+              lines.push({
+                tone: 'warn',
+                text: `已运行，但入口静态引用的依赖版本与声明不符：${mismatchText}。当前可能仍可工作，但存在兼容风险；更新版本不会补上它们。`,
+              });
+            } else {
+              lines.push({
+                tone: 'warn',
+                text: `启动必需依赖的版本与声明不符：${mismatchText}。插件入口启动时会加载这些包，版本不符可能导致加载失败或运行异常；更新版本不会补上它们。`,
+              });
+            }
           }
         } else if (key === 'lazy') {
+          const text = dependencyGroupText(group);
           lines.push({
             tone: 'warn',
             text: running
-              ? `按需加载依赖未解析：${text}。插件已运行，启动不受影响；用到对应功能时会失败。`
-              : `按需加载依赖未解析：${text}。启动不受影响；用到对应功能时会失败。`,
+              ? `按需加载依赖不完整：${text}。插件已运行，启动不受影响；用到对应功能时可能失败。`
+              : `按需加载依赖不完整：${text}。启动不受影响；用到对应功能时可能失败。`,
           });
         } else if (key === 'unused') {
+          const text = dependencyGroupText(group);
           lines.push({
             tone: 'note',
-            text: `声明但未在 Host 入口发现引用：${text}。可能已打包进产物或仅在客户端使用，通常不影响启动。`,
+            text: `声明但未在 Host 入口发现引用：${text}。可能已打包进产物、仅在客户端使用，或与 Host 自带版本不同；通常不影响启动。`,
           });
         } else {
+          const text = dependencyGroupText(group);
           const note = probe.analysis?.note ? `（${probe.analysis.note}）` : '';
           lines.push({
             tone: 'note',
