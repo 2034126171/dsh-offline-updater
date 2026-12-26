@@ -95,6 +95,16 @@ DSH 自带 Plugin Manager 的更新路径只覆盖“登记在 registry / Git �
 - **补装**：`POST /offline-updater/deps` 或工具 `plugin_updates` 的 `deps` 动作（都需 `confirm: true`）。Host 在该插件真实目录内运行 `npm install --omit=dev --no-audit --no-fund --no-package-lock --legacy-peer-deps`，装进 `<插件目录>/node_modules`；peer 依赖视为宿主提供，不自动安装，也不会在私有的 `@deepseek-ai/*` peer 上失败。随后重新探测、尝试就地重载并返回结果；仍有缺失时如实返回 `ok: false` 及剩余项。
 - **限制**：属于 pnpm 存储（路径含 `.pnpm`）的插件拒绝在目录内补装，请用包管理器；安装脚本按 npm 默认行为会运行，装的是该插件自己声明的依赖。使用分析是启发式的，不是完整的 JS/TS 解析器；`unused` 只表示“在 Host 入口可达代码中未发现引用”，不代表证明永远用不到。
 
+## 已安装版本的兼容性与 DSH“异常”状态
+
+DSH 插件页会给部分已安装插件打上红色“异常”标签，并在详情页说明原因（例如“与 DSH 0.3.0-rc.5 不兼容……运行它可能导致崩溃或数据丢失”）。本插件此前只看 Loader 是否加载，这类被 Host 在准入阶段拒绝、从未进入 Loader 的插件会被误显示为普通“未启用”。1.8.0 起补齐：
+
+- **`compatibility` 字段**：`list()` 与 `check()` 的每个插件结果都带 `{ compatible: true | false | null, reasons: string[] }`，由 `lib/compat.js` 的 `evaluateCompatibility(manifest, runtime)` 按当前运行环境计算：`engines.dsh`（存在时优先）或 `@deepseek-ai/dsh*` peer 依赖、`engines.node`、`dsh.bundle.platforms`。`runtime` 由 `runtimeFactsAsync()` 读取当前 DSH 版本（`pluginManager.listBundles()` 中 `@deepseek-ai/dsh-base` 或首个 official bundle 的 `version`）、当前 Node 版本与平台。`compatible: null` 表示清单没有可检查的约束。
+- **DSH `problem` 状态**：`readRuntimeStatus()` 现在保留 `bundle.error`（即使该 bundle 未启用）以及错误码 `errorCode`，`runtimeOf()` 在存在 `error` 时返回 `{ status: 'problem', label: '异常', enabled, diagnostic, code }`，不再被 `!selected` 过滤掉。`describeError()` 把 `incompatible-version` 的 `incompatible[]`（`name`、`version`、`runtimeVersion`、`requirements`）格式化为可读原因，并支持 `unsupported-platform` 与通用 `message`。
+- **界面**：卡片标题行在运行徽标旁显示红色“不兼容”徽标；卡片内红色提示框列出当前版本不满足的全部原因，并按是否在运行给出“强制运行可能崩溃/异常/数据丢失”的警告；运行徽标显示 `⚠ 异常`。顶部统计按钮新增 `⚠ 异常 N`（`runtime.status === 'problem'`）与 `⚠ 不兼容 N`（`compatibility.compatible === false`），都可点击筛选并列出完整插件名单；`未运行` 统计排除 `problem`，避免重复计数。
+- **工具**：`plugin_updates` 的 `list` / `check` 摘要对不兼容插件追加“不兼容当前运行环境：…”，结果对象带 `compatibility` 字段。
+- **实测（DSH 0.3.0-rc.5 / Node 24.22.3）**：DSH 插件页标为“异常”的三个插件全部被识别——`dsh-custom-mode@2.3.1`（`engines.dsh` 只接受 `<0.3.0-0`）、`@dingpenghui/dsh-supply-chain-switch@1.1.2`（`engines.dsh >=0.2.0-rc.1 <0.3.0-0`）、`dsh-whale-loli@0.9.18`（两个 DSH peer 依赖要求 `<0.3.0-0`）；另在 `web` 配置组发现 `@anionex/dsh-vision-toolkit@0.1.47` 同样与 0.3.0-rc.5 不兼容（DSH 当前 profile 的插件页未显示它）。共 4 个不兼容。依赖 `engines.node ^24.22.3` 的 `@linxin666/*` 与 `dsh-builtin-browser` 在真实 Host Node 24.22.3 下判定为兼容，不会误报。
+
 ## 源码包保护
 
 GitHub 的源码 tarball 只有源码，没有 `lib/` 之类的构建产物。把这种包换到一个已构建的插件上，会让 `main` / `exports` 指向不存在的文件，插件下次加载就会失败。

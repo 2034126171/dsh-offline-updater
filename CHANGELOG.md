@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.8.0
+
+补齐已安装版本的兼容性/异常告警，与 DSH 插件页的“异常”标注对齐。
+
+### 新增
+
+- **已装版本兼容性检查**：`list()` 与 `check()` 的每个插件结果新增 `compatibility: { compatible, reasons }`，用当前 DSH 版本、Node 版本、平台评估 `engines.dsh`（存在时优先）或 DSH peer 依赖、`engines.node`、`dsh.bundle.platforms`。此前只评估候选版本，不评估当前已安装版本。
+- **读取 DSH `problem` 状态**：`readRuntimeStatus()` 保留 `bundle.error`（即使 bundle 未启用）及 `errorCode`；`runtimeOf()` 在存在错误时返回 `{ status: 'problem', label: '异常', diagnostic, code }`。此前未启用的错误 bundle 被 `!selected` 过滤掉，误显示为“未启用”。
+- **错误格式化**：`describeError()` 支持 DSH 的 `incompatible-version`（把 `incompatible[]` 的包名、版本、DSH 版本、未满足的 `requirements` 格式化为原因）、`unsupported-platform` 和通用 `message`。
+- **界面**：不兼容卡片显示红色“不兼容”徽标与红色提示框（列出全部不满足项；运行中则标为“正在强制运行”，提示崩溃、功能异常或数据丢失风险）；DSH 报告的异常显示 `⚠ 异常` 徽标及原因。顶部统计新增可点击的 `⚠ 异常 N` 与 `⚠ 不兼容 N` 筛选；`未运行` 统计排除异常项避免重复计数。`plugin_updates` 的 `list` / `check` 摘要追加“不兼容当前运行环境：…”。
+
+### 实测
+
+- 当前 DSH 0.3.0-rc.5 / Host Node 24.22.3 下，DSH 插件页标为“异常”的三个插件全部识别：`dsh-custom-mode@2.3.1`（`engines.dsh` 只接受 `<0.3.0-0`）、`@dingpenghui/dsh-supply-chain-switch@1.1.2`（`>=0.2.0-rc.1 <0.3.0-0`）、`dsh-whale-loli@0.9.18`（DSH peer 要求 `<0.3.0-0`）。另在 `web` 配置组发现 `@anionex/dsh-vision-toolkit@0.1.47` 也不兼容当前 DSH，共 4 个。
+- `engines.node ^24.22.3` 的 `@linxin666/*`、`dsh-builtin-browser` 在真实 Host Node 24.22.3 下判定兼容（用较旧 Node 24.19.0 运行会误报，已确认 Host 实际版本来自 `desktop-runtime.json` 的 `nodeVersion: 24.22.3`）。
+- 假 Host 测试：`readRuntimeStatus` 把三个错误 bundle 映射为 `problem/异常`，诊断字符串为 `dsh-custom-mode@2.3.1 与 DSH 0.3.0-rc.5 不兼容（engines.dsh 要求 …）。运行它可能导致崩溃或数据丢失。`；`plugin_updates list` 摘要带“不兼容当前运行环境：…”。
+
 ## 1.7.0
 
 插件详情（配置）页增加“打开离线更新”直达按钮，并在页面里增加控制插件页顶部标签入口的勾选框。

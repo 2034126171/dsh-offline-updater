@@ -2,7 +2,7 @@
 
 给 DeepSeek Harness 用的离线插件更新器。它扫描当前 profile 与本插件所在 `node_modules` 里的 DSH 插件，检查 npm / GitHub 上是否有新版本，并把新版本下载、解包、备份后替换到原目录。
 
-仓库：<https://github.com/2034126171/dsh-offline-updater>　当前版本 **1.7.0**（见 [CHANGELOG.md](./CHANGELOG.md)）。
+仓库：<https://github.com/2034126171/dsh-offline-updater>　当前版本 **1.8.0**（见 [CHANGELOG.md](./CHANGELOG.md)）。
 
 > 这是本地 / Git 安装用的插件包，`private` 为 `true`，不会发布到 npm。
 
@@ -11,6 +11,7 @@
 - **插件页新增“离线更新”标签**：列出离线安装的插件、当前版本、安装路径和更新源；支持逐个或全部检查、更新、回滚、手动指定更新源。
 - **按安装位置分组**：列表按扫描根目录分组（`desktop 配置` / `web 配置` / `所有配置共享` / `本插件所在目录` …），每组显示数量与路径提示；点标题可折叠，顶部可只看某一组，也可按名称或来源筛选。
 - **运行状态提示**：每张卡片显示 DSH 当前是否真的加载了这个插件——`● 运行中`、`○ 已禁用`、`○ 未启用`（磁盘上有但当前 profile 没登记）、`✕ 加载失败`（附加载错误）。顶部和每个分组还有运行中数量统计。
+- **已装版本兼容性告警**：与 DSH 插件页的“异常”标注对齐。按当前运行环境（DSH 版本、Node 版本、平台）评估每个已安装插件的 `engines.dsh` / DSH peer 依赖 / `engines.node` / `dsh.bundle.platforms`；不兼容的卡片显示红色“不兼容”徽标和详细原因，并明确提示“强制运行可能导致崩溃、功能异常或数据丢失”，如果它正在运行则标为“正在强制运行”。同时读取 DSH 插件管理器报告的 `problem` 状态（如 `bundle.error` 的 `incompatible-version`、`unsupported-platform` 等）显示为 `⚠ 异常`。顶部统计新增 `⚠ 异常` 与 `⚠ 不兼容` 两个可点击筛选按钮。
 - **依赖健康检查（区分启动必需 / 按需加载）**：按 Node 的解析规则探测 `dependencies` / `optionalDependencies` 是否真的能解析、实际解析到的版本是否满足声明的范围。解析链依次是：插件真实目录逐级向上的 `node_modules` → `NODE_PATH` → **DSH Host 自带的模块目录**（Electron `resources/app.asar/dsh/node_modules` 等；Host 运行时确实会把 `undici`、`zod`、`ajv`、`yaml`、`@deepseek-ai/schemastery` 等提供给插件）。再静态扫描 Host 入口的可达代码，把未满足项分成四类：
   - **启动必需**：入口或它启动时静态 `import` / `require` 的本地模块直接引用的包。**缺失**（红色）表示解析链里找不到，入口启动时会加载失败；**版本不符**（琥珀色）表示能解析到但版本与声明范围不同，可能导致加载失败或运行异常，也可能仍能工作（存在兼容风险）。更新版本不会补上它们。
   - **按需加载**（琥珀色）：只在动态 `import()` 或函数内的 `require()` 里出现，例如 `dsh-ai4scholar` 只在提取 PDF 时才加载 `pdf-parse`、`@napi-rs/canvas`。启动不受影响，但用到对应功能时可能失败；插件已在运行也照样提示。

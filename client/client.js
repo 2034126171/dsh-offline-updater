@@ -98,6 +98,18 @@ window.__ModuleLoader__.load({
       },
       note: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: 1.6 },
       error: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12, lineHeight: 1.6 },
+      dangerBox: {
+        padding: '8px 12px',
+        borderRadius: 10,
+        border: '1px solid var(--dsw-alias-state-error-primary)',
+        background: 'var(--dsw-alias-bg-layer-2)',
+        color: 'var(--dsw-alias-state-error-primary)',
+        fontSize: 12,
+        lineHeight: 1.6,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 2,
+      },
       warn: { color: 'var(--dsw-alias-state-warning-primary, #b7791f)', fontSize: 12, lineHeight: 1.6 },
       success: { color: 'var(--dsw-alias-state-success-primary)', fontSize: 12, lineHeight: 1.6 },
       input: {
@@ -447,7 +459,7 @@ window.__ModuleLoader__.load({
           borderColor: 'var(--dsw-alias-state-success-primary)',
         };
       }
-      if (status === 'failed') {
+      if (status === 'failed' || status === 'problem') {
         return {
           color: 'var(--dsw-alias-state-error-primary)',
           borderColor: 'var(--dsw-alias-state-error-primary)',
@@ -492,7 +504,7 @@ window.__ModuleLoader__.load({
     /** The runtime badge: whether DSH has this plugin enabled and running right now. */
     function RuntimeBadge({ runtime }) {
       if (!runtime) return null;
-      const dot = runtime.status === 'running' ? '● ' : runtime.status === 'failed' ? '✕ ' : '○ ';
+      const dot = runtime.status === 'running' ? '● ' : runtime.status === 'failed' ? '✕ ' : runtime.status === 'problem' ? '⚠ ' : '○ ';
       return h(
         Badge,
         { style: runtimeTone(runtime.status) },
@@ -1043,13 +1055,18 @@ window.__ModuleLoader__.load({
         plugin.name.toLowerCase().includes(needle) ||
         (plugin.description || '').toLowerCase().includes(needle) ||
         (plugin.source || '').toLowerCase().includes(needle);
-      const runtimeMatches = (plugin) =>
-        !runtimeFilter ||
-        (runtimeFilter === 'running'
-          ? plugin.runtime?.status === 'running'
-          : runtimeFilter === 'failed'
-            ? plugin.runtime?.status === 'failed'
-            : plugin.runtime?.status !== 'running' && plugin.runtime?.status !== 'failed');
+      const runtimeMatches = (plugin) => {
+        if (!runtimeFilter) return true;
+        if (runtimeFilter === 'running') return plugin.runtime?.status === 'running';
+        if (runtimeFilter === 'failed') return plugin.runtime?.status === 'failed';
+        if (runtimeFilter === 'problem') return plugin.runtime?.status === 'problem';
+        if (runtimeFilter === 'incompatible') return plugin.compatibility?.compatible === false;
+        return (
+          plugin.runtime?.status !== 'running' &&
+          plugin.runtime?.status !== 'failed' &&
+          plugin.runtime?.status !== 'problem'
+        );
+      };
 
       const visibleGroups = groups
         .filter((group) => !focusGroup || group.id === focusGroup)
@@ -1059,19 +1076,29 @@ window.__ModuleLoader__.load({
       const shownCount = visibleGroups.reduce((sum, group) => sum + group.plugins.length, 0);
       const runningCount = plugins.filter((plugin) => plugin.runtime?.status === 'running').length;
       const failedCount = plugins.filter((plugin) => plugin.runtime?.status === 'failed').length;
-      const idleCount = plugins.length - runningCount - failedCount;
+      const problemCount = plugins.filter((plugin) => plugin.runtime?.status === 'problem').length;
+      const incompatibleCount = plugins.filter((plugin) => plugin.compatibility?.compatible === false).length;
+      const idleCount = plugins.length - runningCount - failedCount - problemCount;
       /** One-line answer to "which plugins are in this runtime bucket". */
-      const runtimeBucketNames = (bucket) =>
-        plugins
+      const runtimeBucketNames = (bucket) => {
+        if (bucket === 'incompatible') {
+          return plugins.filter((plugin) => plugin.compatibility?.compatible === false).map((plugin) => plugin.name);
+        }
+        return plugins
           .filter((plugin) =>
             bucket === 'running'
               ? plugin.runtime?.status === 'running'
               : bucket === 'failed'
                 ? plugin.runtime?.status === 'failed'
-                : plugin.runtime?.status !== 'running' && plugin.runtime?.status !== 'failed',
+                : bucket === 'problem'
+                  ? plugin.runtime?.status === 'problem'
+                  : plugin.runtime?.status !== 'running' &&
+                    plugin.runtime?.status !== 'failed' &&
+                    plugin.runtime?.status !== 'problem',
           )
           .map((plugin) => plugin.name);
-      const runtimeFilterLabel = { running: '运行中', failed: '加载失败', 'not-running': '未运行' };
+      };
+      const runtimeFilterLabel = { running: '运行中', failed: '加载失败', problem: '异常', incompatible: '不兼容', 'not-running': '未运行' };
       const groupTone = (kind) =>
         kind === 'profile'
           ? toneFor('update')
@@ -1128,6 +1155,16 @@ window.__ModuleLoader__.load({
               h('span', { style: S.name }, plugin.name),
               h('span', { style: S.version }, `v${plugin.version}`),
               h(RuntimeBadge, { runtime: plugin.runtime }),
+              plugin.compatibility?.compatible === false
+                ? h(
+                    Badge,
+                    {
+                      style: toneFor('error'),
+                      title: `当前版本不满足运行环境要求：${(plugin.compatibility.reasons || []).join('；')}`,
+                    },
+                    '不兼容',
+                  )
+                : null,
               originBadge(plugin),
               h(Badge, { title: '更新时使用的来源' }, `更新源 ${plugin.source}`),
               plugin.override ? h(Badge, null, '手动源') : null,
@@ -1149,6 +1186,37 @@ window.__ModuleLoader__.load({
               { style: S.note },
               `更新源：${plugin.source}${sourceBasisLabel(plugin) ? `（${sourceBasisLabel(plugin)}）` : ''}`,
             ),
+            (() => {
+              const compat = plugin.compatibility;
+              if (!compat || compat.compatible !== false) return null;
+              const running = plugin.runtime?.status === 'running';
+              const reasons =
+                Array.isArray(compat.reasons) && compat.reasons.length
+                  ? compat.reasons.join('；')
+                  : '未满足声明的运行环境要求';
+              return h(
+                'div',
+                { style: S.dangerBox },
+                h('div', { style: { fontWeight: 600 } }, running ? '与当前运行环境不兼容，正在强制运行' : '与当前运行环境不兼容'),
+                h('div', null, `当前版本 ${plugin.name}@${plugin.version} 不满足：${reasons}。`),
+                h(
+                  'div',
+                  null,
+                  running
+                    ? '强制运行可能导致崩溃、功能异常或数据丢失，建议尽快更新到兼容版本或卸载。'
+                    : 'DSH 插件管理器可能因此把它标为“异常”并禁止启用；强制运行可能导致崩溃、功能异常或数据丢失，建议更新到兼容版本或卸载。',
+                ),
+              );
+            })(),
+            plugin.runtime?.status === 'problem' && plugin.compatibility?.compatible !== false
+              ? h(
+                  'div',
+                  { style: S.dangerBox },
+                  plugin.runtime.diagnostic
+                    ? `DSH 插件管理器报告异常：${plugin.runtime.diagnostic}`
+                    : 'DSH 插件管理器报告该插件异常，请打开 DSH 插件页查看详情。',
+                )
+              : null,
             plugin.runtime?.status === 'failed' && plugin.runtime.diagnostic
               ? h('div', { style: S.error }, `加载失败：${plugin.runtime.diagnostic}`)
               : null,
@@ -1544,6 +1612,26 @@ window.__ModuleLoader__.load({
                   onClick: () => setRuntimeFilter(runtimeFilter === 'running' ? '' : 'running'),
                 },
                 `● 运行中 ${runningCount}`,
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: { ...S.statButton, ...runtimeTone('problem'), ...(runtimeFilter === 'problem' ? S.chipActive : {}) },
+                  title: '只看被 DSH 插件管理器判定为异常的插件',
+                  onClick: () => setRuntimeFilter(runtimeFilter === 'problem' ? '' : 'problem'),
+                },
+                `⚠ 异常 ${problemCount}`,
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: { ...S.statButton, ...runtimeTone('problem'), ...(runtimeFilter === 'incompatible' ? S.chipActive : {}) },
+                  title: '只看当前版本与运行中的 DSH / Node / 平台不兼容的插件',
+                  onClick: () => setRuntimeFilter(runtimeFilter === 'incompatible' ? '' : 'incompatible'),
+                },
+                `⚠ 不兼容 ${incompatibleCount}`,
               ),
               h(
                 'button',
